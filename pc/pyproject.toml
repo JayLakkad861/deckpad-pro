@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "deckpad-pro"
+dynamic = ["version", "dependencies"]
+description = "DeckPad Pro PC companion: turns an Android phone into a control deck"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+
+[project.scripts]
+deckpad = "deckpad.__main__:main"
+
+[tool.setuptools.packages.find]
+include = ["deckpad*"]
+
+[tool.setuptools.package-data]
+"deckpad.companion" = ["web/*"]
+"deckpad.plugins" = ["bundled/*.py"]
+deckpad = ["update_channel.json"]
+
+[tool.setuptools.dynamic]
+version = { attr = "deckpad.__version__" }
+dependencies = { file = ["requirements.txt"] }
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]

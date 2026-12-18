@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+pc/tools/sim_phone.json
+
+# Android
+android/.gradle/
+android/.idea/
+android/local.properties
+android/build/
+android/.kotlin/
+android/app/build/
+*.apk
+*.aab
+*.iml
+.DS_Store
+
+# Keys and builds
+*.jks
+*.keystore
+android/keystore.properties
+*.pem
+*.key
+pc/packaging/build/
+dist/*.exe
+dist/*.zip
