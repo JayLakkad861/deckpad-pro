@@ -16,6 +16,7 @@ import json
 import logging
 import os
 import re
+import ssl
 import sys
 import threading
 import time
@@ -31,6 +32,17 @@ from ..plugin import Plugin, PluginContext, PluginMetric, clean_fields
 from ..vitals.sources import Metric, Source
 
 log = logging.getLogger(__name__)
+
+
+def _https_context() -> ssl.SSLContext:
+    """Like Python 3.13: an intermediate certificate that Windows has stored is enough. Without it, some web
+    sites that work in every browser fail with "unable to get issuer certificate"."""
+    ctx = ssl.create_default_context()
+    ctx.verify_flags |= ssl.VERIFY_X509_PARTIAL_CHAIN
+    return ctx
+
+
+ssl._create_default_https_context = _https_context      # used by urllib, so by plugins too
 
 BUNDLED = Path(__file__).parent / "bundled"
 ID_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")

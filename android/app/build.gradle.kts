@@ -19,8 +19,8 @@ android {
         applicationId = "dev.deckpad.pro"
         minSdk = 24
         targetSdk = 35
-        versionCode = 7
-        versionName = "1.0.3"
+        versionCode = 8
+        versionName = "1.0.4"
     }
 
     signingConfigs {

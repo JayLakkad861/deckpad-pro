@@ -82,6 +82,9 @@ class Updater:
     def _get(self, url: str, limit: int) -> bytes:
         if not url.startswith(("https://", self.api)):
             raise UpdateError("the release has an unsafe download address")
+        curl = _windows_curl()
+        if curl:
+            return self._curl(curl, url, limit)
         req = urllib.request.Request(url, headers={"User-Agent": "DeckPadPro", "Accept": "*/*"})
         try:
             with urllib.request.urlopen(req, timeout=20) as r:
@@ -91,6 +94,25 @@ class Updater:
         if len(data) > limit:
             raise UpdateError("the download is larger than expected")
         return data
+
+    def _curl(self, curl: str, url: str, limit: int) -> bytes:
+        """Windows' own downloader. It checks certificates like Windows does; Python only knows the root
+        certificates that happen to be stored on this PC already, which is not always enough for GitHub."""
+        protocols = "=https" if self.api.startswith("https://") else "=http"
+        try:
+            r = subprocess.run(
+                [curl, "-q", "--silent", "--show-error", "--fail", "--location", "--max-redirs", "5",
+                 "--proto", protocols, "--proto-redir", protocols, "--connect-timeout", "20", "--max-time", "900",
+                 "--speed-limit", "1000", "--speed-time", "30", "--max-filesize", str(limit),
+                 "--user-agent", "DeckPadPro", "--url", url],
+                capture_output=True, timeout=920, creationflags=0x08000000)     # CREATE_NO_WINDOW
+        except (OSError, subprocess.SubprocessError) as e:
+            raise UpdateError(f"can't reach GitHub: {e}") from e
+        if r.returncode == 63 or len(r.stdout) > limit:
+            raise UpdateError("the download is larger than expected")
+        if r.returncode:
+            raise UpdateError(f"can't reach GitHub: {r.stderr.decode('utf-8', 'replace').strip()[:200]}")
+        return r.stdout
 
     def check(self) -> Update | None:
         """The newer version, if there is one. Raises UpdateError when the release isn't trustworthy."""
@@ -130,6 +152,13 @@ class Updater:
         tmp.write_bytes(data)
         os.replace(tmp, path)
         return path
+
+
+def _windows_curl() -> str | None:
+    if sys.platform != "win32":
+        return None
+    path = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "curl.exe"
+    return str(path) if path.is_file() else None
 
 
 def installed_by_setup() -> bool:

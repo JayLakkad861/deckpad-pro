@@ -319,6 +319,16 @@ def test_forged_updates_are_refused(release):
         up.check()
 
 
+def test_oversized_and_unencrypted_downloads_are_refused(release, monkeypatch):
+    up, files, publish, setup = release
+    files["update.json"] = b"x" * 200_000
+    with pytest.raises(UpdateError, match="larger"):
+        up.check()
+    up.api = "https://api.github.com"                       # a real build never follows http
+    with pytest.raises(UpdateError, match="unsafe"):
+        up._get("http://127.0.0.1/update.json", 1000)
+
+
 async def test_builds_without_a_channel_offer_no_updates(comp):  # noqa: F811
     assert parse_version("v1.10.0") > parse_version("1.9.9")
     if not comp.app.updater.supported:

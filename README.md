@@ -216,7 +216,7 @@ Useful flags: `--no-tray` (console mode), `--dry-run` (log actions instead of do
 **Quickest:** with the phone plugged in and USB debugging allowed, open the DeckPad window → **Phones** → **Install the app on the phone**.
 Or by hand, with the APK from Releases:
 ```powershell
-adb install -r DeckPadPro-1.0.3.apk
+adb install -r DeckPadPro-1.0.4.apk
 ```
 Updating keeps your pairing.
 If Android refuses the update because the signature differs (this happens if you mix APKs built on different PCs),
@@ -307,7 +307,7 @@ cd deckpad-pro\pc
 pip install -r requirements-dev.txt
 python -m pytest -q
 ```
-There are 118 tests (the PC window's layout logic is tested with Node.js; without Node that one test is skipped):
+There are 119 tests (the PC window's layout logic is tested with Node.js; without Node that one test is skipped):
 - **M1:** config validation and hand edits, pairing code rules, token hashing, action validation, TLS pinning (a wrong fingerprint is rejected), the full pair → hello → press → ack flow, config push, revoke, and reconnect with a cached config.
 - **M2:** saving from the phone (including conflicts) and icon uploads.
 - **M3:**

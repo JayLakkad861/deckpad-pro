@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.4
+- The update check works on PCs where it failed with "can't reach GitHub: certificate verify failed". If you have 1.0.3, download this version yourself.
+- The same certificate problem is fixed for plugins that open web addresses.
+
 ## 1.0.3
 First public release.
 - The Android app is signed with the project's own key. If you have an older test build on your phone, uninstall it once and pair again.
