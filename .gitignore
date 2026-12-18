@@ -24,5 +24,4 @@ android/keystore.properties
 *.pem
 *.key
 pc/packaging/build/
-dist/*.exe
-dist/*.zip
+dist/

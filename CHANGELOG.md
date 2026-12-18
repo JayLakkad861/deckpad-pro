@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.3
+First public release.
+- The Android app is signed with the project's own key. If you have an older test build on your phone, uninstall it once and pair again.
+- Updates can be checked and installed from Settings. The automatic check is off until you switch it on.
+
 ## 1.0.2
 - USB comes back by itself when adb's background service has to start again. DeckPad gave it too little time, so it never finished
   and the window showed "adb error: Command [...]".

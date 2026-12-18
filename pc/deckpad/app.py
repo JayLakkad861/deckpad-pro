@@ -97,6 +97,7 @@ class DeckPadApp:
     # ---- server thread ---------------------------------------------------------
     def start(self) -> None:
         host = "0.0.0.0" if self.lan_enabled else "127.0.0.1"
+        self._update_task: asyncio.Task | None = None
         started = threading.Event()
         error: list[BaseException] = []
 
@@ -117,6 +118,8 @@ class DeckPadApp:
                 self._update_task = self._loop.create_task(self._watch_updates())
             started.set()
             self._loop.run_forever()
+            if self._update_task:
+                self._update_task.cancel()
             self._loop.run_until_complete(self.companion.stop())
             self._loop.run_until_complete(self.server.stop())
             self._loop.close()

@@ -20,7 +20,7 @@ All messages are JSON objects with a `t` (type) field.
 | Direction | Message | Notes |
 |---|---|---|
 | phone → PC | `{"t":"hello","v":1,"device":ID,"token":TOKEN,"have":REV}` | Must be the first message, within 5 s. `have` is the revision of the phone's cached config (0 if none). |
-| PC → phone | `{"t":"welcome","v":1,"server":NAME,"version":"1.0.2","revision":REV,"configSame":bool}` | |
+| PC → phone | `{"t":"welcome","v":1,"server":NAME,"version":"1.0.3","revision":REV,"configSame":bool}` | |
 | PC → phone | `{"t":"config","revision":REV,"config":{...}}` | Sent after welcome unless `configSame`, and again whenever config.json changes. |
 | phone → PC | `{"t":"press","id":N,"tile":TILE_ID,"trigger":"press"\|"hold"\|"double"}` | `hold` runs the tile's `holdAction`, `double` its `doubleAction` (both fall back to `action`). A `toggle` action is resolved by the PC: it runs `off` when the tile is on, else `on`, then flips the state. Its ack carries `"value":{"on":bool}`. |
 | PC → phone | `{"t":"ack","id":N,"ok":bool,"ms":1.2,"error":null\|"msg","value":any}` | `ms` is the action's execution time on the PC. |

@@ -216,9 +216,9 @@ Useful flags: `--no-tray` (console mode), `--dry-run` (log actions instead of do
 **Quickest:** with the phone plugged in and USB debugging allowed, open the DeckPad window → **Phones** → **Install the app on the phone**.
 Or by hand, with the APK from Releases:
 ```powershell
-adb install -r DeckPadPro-1.0.0.apk
+adb install -r DeckPadPro-1.0.3.apk
 ```
-This is an optimized release build (1.9 MB) signed with a development key. Updating from an earlier version keeps your pairing.
+Updating keeps your pairing.
 If Android refuses the update because the signature differs (this happens if you mix APKs built on different PCs),
 uninstall the old app first (`adb uninstall dev.deckpad.pro`) and pair again.
 
@@ -387,18 +387,19 @@ python packaging\build.py
 ```
 This makes the portable zip, and the setup program if [Inno Setup 6](https://jrsoftware.org/isdl.php) is installed. The newest APK in `dist` is packed in.
 
-**Updates** need a public GitHub repository and a signing key. Once, before the first public build:
+**Keys.** Publishing needs two keys: one for the Android app and one for updates of the PC app. Make them once, before the first public build, in the `deckpad-pro` folder:
 ```powershell
-python tools\release.py init --repo owner/name --key C:\safe\place\deckpad-update.key
+powershell -ExecutionPolicy Bypass -File tools\make-keys.ps1 -Repo owner/name
 ```
-For each release: raise the version in `pc\deckpad\__init__.py`, build, then sign. Attach the setup program, `update.json` and `update.json.sig` to a GitHub release.
+For each release, raise the version in `pc\deckpad\__init__.py` and `android\app\build.gradle.kts` (also `versionCode`), build the Android app, then:
 ```powershell
-python tools\release.py sign --key C:\safe\place\deckpad-update.key --setup ..\dist\DeckPadPro-1.0.1-Setup.exe --notes "What changed"
+powershell -ExecutionPolicy Bypass -File tools\release.ps1 -Notes "What changed"
 ```
-Keep the key private and backed up. Without it, installed copies can't be updated any more.
+It signs the Android app, builds the Windows app with it inside, and signs the update. Attach all five files from `dist` to a GitHub release
+tagged with the version, such as `v1.0.3`.
 
-**Your own Android signing key:** copy `android\keystore.properties.example` to `keystore.properties` and fill it in. Do this before you share the APK:
-without it, releases are signed with this PC's development key. Changing the key later means uninstalling the app and pairing again.
+Keep the keys private and backed up. Without them, installed copies can't be updated any more. If you publish your own version,
+make your own keys, and change `applicationId` so that both apps can be installed.
 
 ## Troubleshooting
 | Symptom | Fix |

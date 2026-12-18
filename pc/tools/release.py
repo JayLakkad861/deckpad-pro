@@ -48,7 +48,13 @@ def sign(key_path: Path, setup: Path, notes: str, password: str) -> None:
     if not m:
         sys.exit("the setup program must be called DeckPadPro-x.y.z-Setup.exe")
     data = setup.read_bytes()
-    key = ser.load_pem_private_key(key_path.read_bytes(), password.encode() if password else None)
+    try:
+        key = ser.load_pem_private_key(key_path.read_bytes(), password.encode() if password else None)
+    except (ValueError, TypeError):
+        sys.exit("That password doesn't open the key")
+    public = key.public_key().public_bytes(ser.Encoding.Raw, ser.PublicFormat.Raw)
+    if base64.b64encode(public).decode() != json.loads(CHANNEL.read_text(encoding="utf-8"))["publicKey"]:
+        sys.exit(f"This key doesn't belong to {CHANNEL.name}, so DeckPad would refuse the update")
     manifest = json.dumps({"version": m[1], "file": setup.name, "size": len(data),
                            "sha256": hashlib.sha256(data).hexdigest(), "notes": notes}, indent=2).encode()
     (setup.parent / "update.json").write_bytes(manifest)
@@ -67,8 +73,13 @@ if __name__ == "__main__":
     for x in (i, s):
         x.add_argument("--key", type=Path, required=True)
     args = p.parse_args()
-    pw = getpass.getpass("Password for the key file (empty = none): ")
     if args.cmd == "init":
+        pw = getpass.getpass("New password for the update key: ")
+        if len(pw) < 6:
+            sys.exit("Use at least 6 characters")
+        if getpass.getpass("The same password again: ") != pw:
+            sys.exit("The passwords are different. Nothing was made")
         init(args.repo, args.key, pw)
     else:
+        pw = getpass.getpass("Password of the update key: ")
         sign(args.key, args.setup, args.notes, pw)
