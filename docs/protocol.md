@@ -26,19 +26,19 @@ All messages are JSON objects with a `t` (type) field.
 | PC → phone | `{"t":"ack","id":N,"ok":bool,"ms":1.2,"error":null\|"msg","value":any}` | `ms` is the action's execution time on the PC. |
 | phone → PC | `{"t":"ping","ts":X}` / `{"t":"config.get"}` | Replies: `{"t":"pong","ts":X}` / a `config` message. |
 | PC → phone | `{"t":"error","code":"unauthorized"\|"protocol_version"\|"bad_json"\|"unknown_type"\|"bad_message"}` | |
-| phone → PC | `{"t":"config.put","id":N,"base":REV,"force":bool,"config":{...}}` | Saves the phone's edited layout (M2). `base` is the revision the edit started from. The PC keeps its own `server` section. |
+| phone → PC | `{"t":"config.put","id":N,"base":REV,"force":bool,"config":{...}}` | Saves the phone's edited layout. `base` is the revision the edit started from. The PC keeps its own `server` section. |
 | PC → phone | `{"t":"config.result","id":N,"ok":true,"revision":REV}` | Then the new config is pushed to **every** connected phone. |
 | PC → phone | `{"t":"config.result","id":N,"ok":false,"code":"conflict","revision":REV,"error":"…"}` | `config.json` changed since `base`. The phone offers Overwrite (`force:true`) or Discard. `code:"invalid"` means validation failed, or editing from phones is switched off (`server.phone_edit: false`). Nothing was written. |
 | phone → PC | `{"t":"icon.put","id":N,"data":BASE64}` | Uploads an image (max 4 MB). The PC re-encodes it to a PNG of at most 256 px. |
 | PC → phone | `{"t":"icon.saved","id":N,"ok":true,"icon":"img:<20 hex>.png"}` | The name is the content hash. Put it in a tile's `icon`. |
 | phone → PC | `{"t":"icon.get","id":N,"name":"<20 hex>.png"}` | The phone fetches icons it does not have cached. |
 | PC → phone | `{"t":"icon","id":N,"name":…,"ok":bool,"data":BASE64}` | |
-| phone → PC | `{"t":"vitals.sub","on":bool}` | Start or stop live vitals (M3). The phone subscribes only while a page with live tiles (or the editor) is on screen, and unsubscribes 3 s after it leaves. The PC measures nothing while nobody is subscribed. |
+| phone → PC | `{"t":"vitals.sub","on":bool}` | Start or stop live vitals. The phone subscribes only while a page with live tiles (or the editor) is on screen, and unsubscribes 3 s after it leaves. The PC measures nothing while nobody is subscribed. |
 | PC → phone | `{"t":"vitals.meta","metrics":[{"key","label","unit","max","group"}]}` | Sent on subscribe and whenever the list changes (e.g. LibreHardwareMonitor is started). `max` 0 = no natural maximum. |
 | PC → phone | `{"t":"vitals","ts":MS,"m":{"cpu.usage":12.5,…}}` | One sample every `server.vitals_interval_ms` (default 1000). A missing key means "no reading this time". |
-| PC → phone | `{"t":"state","tiles":{"mute":true,"rec":false}}` | On/off of every toggle tile (M4). Sent after welcome (and `config`), and again to every phone whenever one changes: by a press, or when a sensed state (`mute`, `mic_mute`) changes on the PC (checked every 2 s while a phone is connected). Saved in `states.json`. |
-| PC → phone | `{"t":"profile","id":PROFILE_ID\|null,"app":"obs64.exe"\|null}` | The profile whose `apps` lists the app in front on the PC (M4), checked every second while a phone is connected. Sent after welcome and when the matching profile changes. `null` id = no profile claims the app: the phone goes back to the profile the user picked. The Windows shell (desktop, taskbar, Start) is ignored. |
-| phone → PC | `{"t":"actions.get"}` | Asks which plugin actions exist (M5). |
+| PC → phone | `{"t":"state","tiles":{"mute":true,"rec":false}}` | On/off of every toggle tile. Sent after welcome (and `config`), and again to every phone whenever one changes: by a press, or when a sensed state (`mute`, `mic_mute`) changes on the PC (checked every 2 s while a phone is connected). Saved in `states.json`. |
+| PC → phone | `{"t":"profile","id":PROFILE_ID\|null,"app":"obs64.exe"\|null}` | The profile whose `apps` lists the app in front on the PC, checked every second while a phone is connected. Sent after welcome and when the matching profile changes. `null` id = no profile claims the app: the phone goes back to the profile the user picked. The Windows shell (desktop, taskbar, Start) is ignored. |
+| phone → PC | `{"t":"actions.get"}` | Asks which plugin actions exist. |
 | PC → phone | `{"t":"actions","plugins":[{"type":"obs.scene","label","plugin","hint","fields":[{"key","label","kind","default",…}]}]}` | The answer, and again to every phone that asked whenever plugins change. `kind` is `text`, `multiline`, `number`, `choice` (with `options`) or `switch`. If an ack's `value` is a string, the phone shows it. |
 
 Close codes: `4001` unauthorized, `4002` protocol version mismatch, `4003` device unpaired on the PC.
@@ -87,9 +87,9 @@ Tile style fields (all optional; `""` means "use the theme"):
 | `labelPos` | `bottom`, `top`, `hidden`, or `only` (label only, large) |
 | `bold` | Bold label |
 
-Colours are `#RRGGBB` or `#AARRGGBB`. A config from M1 (with `deck.background`) is upgraded automatically.
+Colours are `#RRGGBB` or `#AARRGGBB`. A config from the first versions (with `deck.background`) is upgraded automatically.
 
-### Advanced tiles, pages and profiles (M4)
+### Advanced tiles, pages and profiles
 
 | Where | Field | Meaning |
 |---|---|---|
@@ -101,10 +101,10 @@ Colours are `#RRGGBB` or `#AARRGGBB`. A config from M1 (with `deck.background`) 
 | profile | `apps` | Exe names, e.g. `["obs64.exe"]`. The deck switches to this profile while one is in front on the PC |
 
 Action types `folder` (`page`), `back` and `profile` (`profile`) are carried out by the phone and never sent to the PC.
-For the types the PC runs (`multi`, `delay`, `text`, `script`, `window`, `system`, `toggle`), see the README's action table.
+For the types the PC runs (`multi`, `delay`, `text`, `script`, `window`, `system`, `toggle`), see [configuration.md](configuration.md).
 Inside the editor, `activeProfile` means the profile being edited. On save, the phone writes back the profile marked "opens first".
 
-### Live-data tiles (M3)
+### Live-data tiles
 
 ```jsonc
 { "id": "cpu", "row": 0, "col": 0, "label": "CPU",
@@ -133,7 +133,7 @@ PC-only settings in `server`: `vitals_interval_ms` (250-10000, default 1000) and
 Tile ids must be unique across the whole file. Built-in action types are listed in
 `pc/deckpad/actions/builtin.py`.
 
-## The PC window's local API (M5)
+## The PC window's local API
 
 The window is a web page served on `http://127.0.0.1:8766` (or a free port if that one is taken). It is separate from the phone's
 server and never listens on the network. Every `/api` call needs the header `X-DeckPad-Key`, a random key made at each start and
