@@ -3,7 +3,8 @@
   open_url   {"url": "https://..."}                       also ms-settings:, spotify:, mailto:
   open_path  {"path": "%USERPROFILE%\\Downloads"}          file or folder
   launch     {"path": "notepad.exe", "args": [], "cwd": null}
-  media      {"op": "play_pause" | "next" | "prev" | "stop"}
+  media      {"op": "play_pause" | "next" | "prev" | "stop"}                 "app": id = only that app
+  audio_output {"device": id, "name": "Headphones"}        sound goes there from now on
   volume     {"op": "up"|"down", "step": 5} | {"op": "set", "value": 40}
              | {"op": "mute"|"unmute"|"toggle_mute"|"mic_mute"|"mic_unmute"|"mic_toggle_mute"}
   hotkey     {"keys": ["ctrl", "shift", "esc"]}
@@ -13,7 +14,7 @@ from __future__ import annotations
 import os
 import re
 
-from ..platform.base import MEDIA_OPS, VOLUME_OPS
+from ..platform.base import MEDIA_OPS, VOLUME_OPS, PlatformError
 from .registry import ActionContext, ActionError, register
 
 _SCHEME = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.\-]*:")
@@ -65,7 +66,19 @@ def media(action: dict, ctx: ActionContext):
     op = action.get("op")
     if op not in MEDIA_OPS:
         raise ActionError(f"media 'op' must be one of {', '.join(MEDIA_OPS)}")
-    ctx.platform.media(op)
+    app = action.get("app")
+    if app is not None and (not isinstance(app, str) or not app.strip()):
+        raise ActionError("media 'app' must be an app id, or be left out")
+    ctx.platform.media(op, app) if app else ctx.platform.media(op)
+
+
+@register("audio_output")
+def audio_output(action: dict, ctx: ActionContext):
+    device, name = _str(action, "device"), action.get("name")
+    try:
+        ctx.platform.set_audio_output(device)
+    except PlatformError as e:
+        raise ActionError(f"{name if isinstance(name, str) and name else 'That sound output'} {e}") from e
 
 
 @register("volume")

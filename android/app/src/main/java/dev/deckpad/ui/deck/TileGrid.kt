@@ -2,6 +2,9 @@ package dev.deckpad.ui.deck
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layoutId
@@ -27,6 +30,8 @@ data class GridGeometry(
 ) {
     fun x(col: Int) = offX + col * (cellW + gap)
     fun y(row: Int) = offY + row * (cellH + gap)
+    fun x(glide: Glide) = offX + glide.col * (cellW + gap)
+    fun y(glide: Glide) = offY + glide.row * (cellH + gap)
     fun w(span: Int) = cellW * span + gap * (span - 1)
     fun h(span: Int) = cellH * span + gap * (span - 1)
 
@@ -54,7 +59,9 @@ data class GridGeometry(
     }
 }
 
-/** Places tiles on the page's grid; a tile covers colSpan x rowSpan cells. */
+private data class Placed(val tile: Tile, val glide: Glide)
+
+/** Places tiles on the page's grid; a tile covers colSpan x rowSpan cells. Tiles that get another cell glide there. */
 @Composable
 fun TileGrid(
     page: Page,
@@ -63,11 +70,18 @@ fun TileGrid(
     modifier: Modifier = Modifier,
     tileContent: @Composable (Tile) -> Unit,
 ) {
+    // Tiles that come later (from the PC, or after Undo) grow into their place; the first ones are simply there.
+    val drawn = remember { booleanArrayOf(false) }
+    SideEffect { drawn[0] = true }
     Layout(
         modifier = modifier,
         content = {
             page.tiles.forEach { tile ->
-                Box(Modifier.layoutId(tile)) { tileContent(tile) }
+                key(tile.id) {
+                    val glide = rememberGlide(tile.row, tile.col)
+                    val later = remember { drawn[0] }
+                    Box(Modifier.layoutId(Placed(tile, glide)).then(if (later) Modifier.arriving(0.85f) else Modifier)) { tileContent(tile) }
+                }
             }
         },
     ) { measurables, constraints ->
@@ -75,15 +89,15 @@ fun TileGrid(
         val height = constraints.maxHeight
         val g = GridGeometry.of(width.toFloat(), height.toFloat(), page.rows, page.cols, spacing.toPx(), aspect)
         val placed = measurables.mapNotNull { m ->
-            val tile = m.layoutId as? Tile ?: return@mapNotNull null
+            val (tile, glide) = m.layoutId as? Placed ?: return@mapNotNull null
             val cs = tile.colSpan.coerceIn(1, g.cols)
             val rs = tile.rowSpan.coerceIn(1, g.rows)
             val w = g.w(cs).roundToInt().coerceAtLeast(0)
             val h = g.h(rs).roundToInt().coerceAtLeast(0)
-            Triple(m.measure(Constraints.fixed(w, h)), g.x(tile.col).roundToInt(), g.y(tile.row).roundToInt())
+            m.measure(Constraints.fixed(w, h)) to glide
         }
         layout(width, height) {
-            placed.forEach { (p, x, y) -> p.place(x, y) }
+            placed.forEach { (p, glide) -> p.place(g.x(glide).roundToInt(), g.y(glide).roundToInt()) }
         }
     }
 }

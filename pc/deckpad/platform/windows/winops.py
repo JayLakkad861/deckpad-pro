@@ -32,7 +32,16 @@ kernel32.QueryFullProcessImageNameW.argtypes = (wintypes.HANDLE, wintypes.DWORD,
 kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
 powrprof.SetSuspendState.argtypes = (wintypes.BOOLEAN, wintypes.BOOLEAN, wintypes.BOOLEAN)
 
+dwmapi = ctypes.WinDLL("dwmapi")
+dwmapi.DwmGetWindowAttribute.argtypes = (wintypes.HWND, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD)
+user32.EnumChildWindows.argtypes = (wintypes.HWND, WNDENUMPROC, wintypes.LPARAM)
+user32.GetWindowLongW.argtypes = (wintypes.HWND, ctypes.c_int)
+user32.GetWindowTextW.argtypes = (wintypes.HWND, wintypes.LPWSTR, ctypes.c_int)
+
 GW_OWNER = 4
+GWL_EXSTYLE, WS_EX_TOOLWINDOW = -20, 0x80
+DWMWA_CLOAKED = 14
+FRAME_HOST = "applicationframehost.exe"
 SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE = 3, 6, 9
 WM_CLOSE, WM_SYSCOMMAND = 0x0010, 0x0112
 SC_MONITORPOWER = 0xF170
@@ -41,7 +50,7 @@ PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 CREATE_NO_WINDOW = 0x08000000
 
 
-def exe_of_window(hwnd) -> str | None:
+def path_of_window(hwnd) -> str | None:
     pid = wintypes.DWORD()
     user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
     if not pid.value:
@@ -54,9 +63,61 @@ def exe_of_window(hwnd) -> str | None:
         buf = ctypes.create_unicode_buffer(size.value)
         if not kernel32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size)):
             return None
-        return buf.value.rsplit("\\", 1)[-1].lower()
+        return buf.value
     finally:
         kernel32.CloseHandle(h)
+
+
+def exe_of_window(hwnd) -> str | None:
+    path = path_of_window(hwnd)
+    return path.rsplit("\\", 1)[-1].lower() if path else None
+
+
+def app_path_of_window(hwnd) -> str | None:
+    """Like path_of_window, but for a Store app the app itself, not the frame Windows draws around it."""
+    path = path_of_window(hwnd)
+    if not path or not path.lower().endswith("\\" + FRAME_HOST):
+        return path
+    inner = []
+
+    @WNDENUMPROC
+    def cb(child, _):
+        p = path_of_window(child)
+        if p and not p.lower().endswith("\\" + FRAME_HOST):
+            inner.append(p)
+        return not inner
+
+    user32.EnumChildWindows(hwnd, cb, 0)
+    return inner[0] if inner else None
+
+
+def _is_app_window(hwnd) -> bool:
+    """Visible, un-owned and titled."""
+    return bool(user32.IsWindowVisible(hwnd) and not user32.GetWindow(hwnd, GW_OWNER)
+                and user32.GetWindowTextLengthW(hwnd) > 0)
+
+
+def open_windows() -> list[dict]:
+    """[{app, path, title}], front-most first, one per app."""
+    found: dict[str, dict] = {}
+
+    @WNDENUMPROC
+    def cb(hwnd, _):
+        cloaked = wintypes.DWORD()
+        dwmapi.DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, ctypes.byref(cloaked), ctypes.sizeof(cloaked))
+        if (not _is_app_window(hwnd) or cloaked.value
+                or user32.GetWindowLongW(hwnd, GWL_EXSTYLE) & WS_EX_TOOLWINDOW):
+            return True
+        title = ctypes.create_unicode_buffer(256)
+        user32.GetWindowTextW(hwnd, title, 256)
+        path = app_path_of_window(hwnd)
+        if path and title.value != "Program Manager":          # the desktop
+            app = path.rsplit("\\", 1)[-1].lower()
+            found.setdefault(app, {"app": app, "path": path, "title": title.value})
+        return True
+
+    user32.EnumWindows(cb, 0)
+    return list(found.values())
 
 
 def foreground_app() -> str | None:
@@ -73,9 +134,10 @@ def app_windows(exe: str) -> list:
 
     @WNDENUMPROC
     def cb(hwnd, _):
-        if (user32.IsWindowVisible(hwnd) and not user32.GetWindow(hwnd, GW_OWNER)
-                and user32.GetWindowTextLengthW(hwnd) > 0 and exe_of_window(hwnd) == exe):
-            found.append(hwnd)
+        if _is_app_window(hwnd):
+            own = exe_of_window(hwnd)
+            if own == exe or (own == FRAME_HOST and (app_path_of_window(hwnd) or "").lower().endswith("\\" + exe)):
+                found.append(hwnd)
         return True
 
     user32.EnumWindows(cb, 0)

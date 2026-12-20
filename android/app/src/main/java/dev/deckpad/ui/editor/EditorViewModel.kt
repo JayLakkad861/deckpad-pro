@@ -1,8 +1,6 @@
 package dev.deckpad.ui.editor
 
 import android.app.Application
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.SystemClock
 import androidx.compose.runtime.getValue
@@ -11,21 +9,22 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.deckpad.DeckPadApp
+import dev.deckpad.data.library.Answer
+import dev.deckpad.data.library.Picked
 import dev.deckpad.data.model.DeckConfig
 import dev.deckpad.data.model.DeckSettings
 import dev.deckpad.data.model.Page
-import dev.deckpad.data.model.Profile
 import dev.deckpad.data.model.Tile
 import dev.deckpad.data.net.SaveResult
 import dev.deckpad.domain.LayoutOps
+import dev.deckpad.domain.PendingApps
 import dev.deckpad.domain.VitalsPreset
-import kotlinx.coroutines.Dispatchers
+import dev.deckpad.ui.Pictures
+import dev.deckpad.ui.deck.EditRequest
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import java.io.ByteArrayOutputStream
 
 data class EditorState(
     val draft: DeckConfig,
@@ -35,6 +34,10 @@ data class EditorState(
     val baseRevision: Int,
     val pageIndex: Int = 0,
     val selected: String? = null,
+    /** The tile whose settings are open. */
+    val editing: String? = null,
+    /** The tile that goes to the next cell that is tapped. */
+    val moving: String? = null,
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
     val dirty: Boolean = false,
@@ -42,7 +45,12 @@ data class EditorState(
     val uploading: Boolean = false,
     val conflict: String? = null,
     val hasClipboard: Boolean = false,
+    /** Chosen apps that don't all fit on the page; the user decides what happens. */
+    val tooMany: AddApps? = null,
 )
+
+/** [tileId] = the tile that becomes the first of [apps]; null = all become new tiles. */
+data class AddApps(val tileId: String?, val apps: List<Picked>, val room: Int)
 
 /**
  * The layout editor. Works on a draft copy of the config; nothing reaches the PC until Save.
@@ -64,7 +72,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     private val _messages = Channel<String>(Channel.BUFFERED)
     val messages: Flow<String> = _messages.receiveAsFlow()
 
-    private fun say(msg: String) {
+    fun say(msg: String) {
         _messages.trySend(msg)
     }
 
@@ -74,11 +82,12 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
      * activeProfile means "the profile being edited"; the real default is kept in
      * [EditorState.homeProfile] and put back when saving.
      */
-    fun begin(config: DeckConfig, profileId: String?, pageIndex: Int) {
+    fun begin(config: DeckConfig, profileId: String?, at: EditRequest) {
         undoStack.clear()
         redoStack.clear()
         lastKey = null
-        val edited = config.profiles.firstOrNull { it.id == profileId } ?: config.activeProfileOrFirst()
+        val edited = config.profiles.firstOrNull { p -> at.pageId != null && p.pages.any { it.id == at.pageId } }
+            ?: config.profiles.firstOrNull { it.id == profileId } ?: config.activeProfileOrFirst()
         val pages = edited?.pages?.size ?: 0
         if (edited == null || pages == 0) {
             say("The deck has no pages yet")
@@ -88,8 +97,11 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             draft = config.copy(activeProfile = edited.id),
             homeProfile = config.activeProfileOrFirst()?.id ?: edited.id,
             baseRevision = config.revision,
-            pageIndex = pageIndex.coerceIn(0, pages - 1),
+            pageIndex = edited.pages.indexOfFirst { it.id == at.pageId }.coerceAtLeast(0),
             hasClipboard = clipboard != null,
+            selected = at.tileId?.takeUnless { at.move },
+            editing = at.tileId?.takeUnless { at.move },
+            moving = at.tileId?.takeIf { at.move },
         )
     }
 
@@ -171,20 +183,35 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val pageIndex = s.pageIndex.coerceIn(0, (pages.size - 1).coerceAtLeast(0))
         val selected = s.selected?.takeIf { id -> pages.getOrNull(pageIndex)?.tiles?.any { it.id == id } == true }
         return s.copy(
-            draft = cfg, pageIndex = pageIndex, selected = selected, dirty = true,
+            draft = cfg, pageIndex = pageIndex, selected = selected, editing = s.editing?.takeIf { it == selected }, moving = null, dirty = true,
             canUndo = undoStack.isNotEmpty(), canRedo = redoStack.isNotEmpty(),
         )
     }
 
     // ---- selection & pages ----------------------------------------------------------------------
     fun select(tileId: String?) {
-        state = state?.copy(selected = tileId)
+        state = state?.copy(selected = tileId, editing = null, moving = null)
+    }
+
+    /** Opens the settings of a tile; null closes them, and the tile stays selected. */
+    fun edit(tileId: String?) {
+        state = state?.let { it.copy(selected = tileId ?: it.selected, editing = tileId, moving = null) }
+    }
+
+    /** The next cell that is tapped gets this tile; null = not any more. */
+    fun pickUp(tileId: String?) {
+        state = state?.copy(selected = null, editing = null, moving = tileId)
+    }
+
+    fun moveTo(row: Int, col: Int) {
+        val id = state?.moving ?: return
+        if (move(id, row, col)) select(id)
     }
 
     fun setPage(index: Int) {
         val s = state ?: return
         val count = s.draft.activeProfileOrFirst()?.pages?.size ?: return
-        if (index in 0 until count) state = s.copy(pageIndex = index, selected = null)
+        if (index in 0 until count) state = s.copy(pageIndex = index, selected = null, editing = null, moving = null)
     }
 
     fun addPage() {
@@ -195,7 +222,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val page = Page(id = id, name = "Page ${count + 1}", rows = current.rows, cols = current.cols)
         val insertAt = s.pageIndex + 1
         if (edit(null) { cfg -> withPages(cfg) { it.toMutableList().apply { add(insertAt, page) } } }) {
-            state = state?.copy(pageIndex = insertAt, selected = null)
+            state = state?.copy(pageIndex = insertAt, selected = null, editing = null, moving = null)
         }
     }
 
@@ -206,7 +233,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val page = VitalsPreset.page(id, available, LayoutOps.allTileIds(s.draft))
         val insertAt = s.pageIndex + 1
         if (edit(null) { cfg -> withPages(cfg) { it.toMutableList().apply { add(insertAt, page) } } }) {
-            state = state?.copy(pageIndex = insertAt, selected = null)
+            state = state?.copy(pageIndex = insertAt, selected = null, editing = null, moving = null)
             if (available.isEmpty()) say("Not connected: some vitals tiles may need changing once the PC is back")
         }
     }
@@ -220,7 +247,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         }
         val index = s.pageIndex
         if (edit(null) { cfg -> withPages(cfg) { it.toMutableList().apply { removeAt(index) } } }) {
-            state = state?.copy(pageIndex = (index - 1).coerceAtLeast(0), selected = null)
+            state = state?.copy(pageIndex = (index - 1).coerceAtLeast(0), selected = null, editing = null, moving = null)
         }
     }
 
@@ -259,7 +286,73 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val s = state ?: return
         val id = LayoutOps.newId("t", LayoutOps.allTileIds(s.draft))
         val tile = Tile(id = id, row = row, col = col, label = "New", icon = "mi:add")
-        if (editPage(null, "That cell is taken") { LayoutOps.add(it, tile) }) select(id)
+        if (editPage(null, "That cell is taken") { LayoutOps.add(it, tile) }) edit(id)
+    }
+
+    /** A new tile in the first free cell. */
+    fun addTile() {
+        val (row, col) = currentPage()?.let { LayoutOps.findFree(it) } ?: return say("This page is full. Add a page or change the grid.")
+        addTileAt(row, col)
+    }
+
+    /** Runs the tile's action on the PC as it is now, saved or not. */
+    suspend fun test(tile: Tile): Answer<String> = tile.action?.let { c.connection.testAction(it, tile.id) } ?: Answer.Failed("This tile has no action yet")
+
+    suspend fun uploadBackground(uri: Uri): Answer<String> = Pictures.upload(getApplication(), c.connection, uri, background = true)
+
+    /** Makes the tile open what was picked: its name, icon and action. */
+    private fun Tile.showing(p: Picked) = copy(label = p.label.take(40), icon = p.icon, action = p.action)
+
+    /** One thing changes the tile [tileId]; several apps also get tiles of their own in the next free cells. */
+    fun usePicked(tileId: String?, picked: List<Picked>) {
+        val page = currentPage() ?: return
+        val room = LayoutOps.freeCells(page) + if (tileId == null) 0 else 1
+        if (picked.size > room) state = state?.copy(tooMany = AddApps(tileId, picked, room))
+        else place(tileId, picked, newPage = false)
+    }
+
+    fun answerTooMany(newPage: Boolean) {
+        val t = state?.tooMany ?: return
+        state = state?.copy(tooMany = null)
+        place(t.tileId, if (newPage) t.apps else t.apps.take(t.room), newPage)
+    }
+
+    fun cancelTooMany() {
+        state = state?.copy(tooMany = null)
+    }
+
+    private fun place(tileId: String?, picked: List<Picked>, newPage: Boolean) {
+        val s = state ?: return
+        if (picked.isEmpty()) return
+        val index = s.pageIndex
+        val tileIds = LayoutOps.allTileIds(s.draft).toMutableSet()
+        val pageIds = LayoutOps.allPageIds(s.draft).toMutableSet()
+        val fresh = picked.drop(if (tileId == null) 0 else 1).map { p ->
+            Tile(id = LayoutOps.newId("t", tileIds).also { tileIds += it }, row = 0, col = 0).showing(p)
+        }
+        var allOnNewPage = false
+        val done = edit(null) { cfg ->
+            withPages(cfg) { pages ->
+                val page = pages.getOrNull(index) ?: return@withPages null
+                val changed = page.copy(tiles = page.tiles.map { if (it.id == tileId) it.showing(picked.first()) else it })
+                var (filled, rest) = LayoutOps.fill(changed, fresh)
+                val result = pages.toMutableList().also { it[index] = filled }
+                var at = index
+                allOnNewPage = newPage && tileId == null && rest.size == fresh.size
+                while (newPage && rest.isNotEmpty()) {
+                    val id = LayoutOps.newId("p", pageIds).also { pageIds += it }
+                    val next = LayoutOps.fill(Page(id = id, name = "Page ${result.size + 1}", rows = page.rows, cols = page.cols), rest)
+                    result.add(++at, next.first)
+                    rest = next.second
+                }
+                result
+            }
+        }
+        if (done && picked.size > 1) {
+            select(null)
+            if (allOnNewPage) setPage(index + 1)
+            say("${picked.size} tiles added")
+        }
     }
 
     fun updateTile(id: String, key: String? = null, f: (Tile) -> Tile) {
@@ -268,9 +361,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun move(id: String, row: Int, col: Int) {
+    fun move(id: String, row: Int, col: Int): Boolean =
         editPage(null, "No room there") { LayoutOps.moveOrSwap(it, id, row, col) }
-    }
 
     fun resize(id: String, rowSpan: Int, colSpan: Int) {
         editPage(null, "Not enough free space. Move other tiles out of the way first.") {
@@ -326,35 +418,13 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         state = s.copy(uploading = true)
         viewModelScope.launch {
             try {
-                val png = withContext(Dispatchers.IO) { loadScaledPng(uri) }
-                val icon = c.connection.uploadIcon(png)
-                updateTile(tileId) { if (onIcon) it.copy(onIcon = icon) else it.copy(icon = icon) }
-            } catch (e: Exception) {
-                say("Image upload failed: ${e.message}")
+                when (val a = Pictures.upload(getApplication(), c.connection, uri, background = false)) {
+                    is Answer.Ok -> updateTile(tileId) { if (onIcon) it.copy(onIcon = a.value) else it.copy(icon = a.value) }
+                    is Answer.Failed -> say(a.message)
+                }
             } finally {
                 state = state?.copy(uploading = false)
             }
-        }
-    }
-
-    private fun loadScaledPng(uri: Uri): ByteArray {
-        val resolver = getApplication<Application>().contentResolver
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) error("not an image")
-        var sample = 1
-        while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= 512) sample *= 2
-        val bmp = resolver.openInputStream(uri)?.use {
-            BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample })
-        } ?: error("could not read the image")
-        val scale = 256f / maxOf(bmp.width, bmp.height)
-        val out = if (scale < 1f) {
-            Bitmap.createScaledBitmap(bmp, (bmp.width * scale).toInt().coerceAtLeast(1),
-                (bmp.height * scale).toInt().coerceAtLeast(1), true)
-        } else bmp
-        return ByteArrayOutputStream().use { stream ->
-            out.compress(Bitmap.CompressFormat.PNG, 100, stream)
-            stream.toByteArray()
         }
     }
 
@@ -370,7 +440,12 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val home = s.homeProfile.takeIf { h -> s.draft.profiles.any { it.id == h } }
                 ?: s.draft.profiles.first().id
-            when (val r = c.connection.putConfig(s.draft.copy(activeProfile = home), s.baseRevision, force)) {
+            val draft = completed(s.draft)
+            if (draft == null) {
+                state = state?.copy(saving = false)
+                return@launch
+            }
+            when (val r = c.connection.putConfig(draft.copy(activeProfile = home), s.baseRevision, force)) {
                 is SaveResult.Saved -> {
                     say("Saved to the PC")
                     exit()
@@ -388,6 +463,25 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Fills in the apps that were chosen while the PC was away. Null = not possible; the user was told why. */
+    private suspend fun completed(draft: DeckConfig): DeckConfig? {
+        val ids = PendingApps.find(draft)
+        if (ids.isEmpty()) return draft
+        return when (val a = c.library.resolveApps(ids)) {
+            is Answer.Failed -> {
+                say("The chosen apps could not be completed: ${a.message}")
+                null
+            }
+            is Answer.Ok -> {
+                val gone = (ids - a.value.keys).firstOrNull()
+                if (gone == null) return PendingApps.resolve(draft, a.value)
+                val name = c.library.apps.value.apps.firstOrNull { it.id == gone }?.name ?: "One of the chosen apps"
+                say("$name is no longer on the PC. Choose another app for its tile.")
+                null
+            }
+        }
+    }
+
     fun dismissConflict() {
         state = state?.copy(conflict = null)
     }
@@ -395,8 +489,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     /** Drops this edit and starts over from the PC's current config. */
     fun reloadFromPc() {
         val pc = c.connection.config.value ?: return exit()
-        val page = state?.pageIndex ?: 0
-        begin(pc, state?.draft?.activeProfile, page)
+        begin(pc, state?.draft?.activeProfile, EditRequest(currentPage()?.id))
     }
 
     // ---- profiles ----------------------------------------------------------------------------------
@@ -404,64 +497,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     fun switchProfile(id: String) {
         val s = state ?: return
         if (s.draft.profiles.none { it.id == id } || id == s.draft.activeProfile) return
-        state = s.copy(draft = s.draft.copy(activeProfile = id), pageIndex = 0, selected = null)
-    }
-
-    fun addProfile(name: String) {
-        val s = state ?: return
-        val taken = s.draft.profiles.map { it.id }.toSet()
-        val pid = LayoutOps.newId("prof", taken)
-        val pageId = LayoutOps.newId("p", LayoutOps.allPageIds(s.draft))
-        val grid = currentPage()
-        val profile = Profile(
-            id = pid, name = name.trim().take(40).ifEmpty { "Profile ${s.draft.profiles.size + 1}" },
-            pages = listOf(Page(id = pageId, name = "Main", rows = grid?.rows ?: 3, cols = grid?.cols ?: 5)),
-        )
-        if (edit(null) { it.copy(profiles = it.profiles + profile, activeProfile = pid) }) {
-            state = state?.copy(pageIndex = 0, selected = null)
-        }
-    }
-
-    private fun editProfile(key: String?, f: (Profile) -> Profile) {
-        edit(key) { cfg ->
-            val pi = profileIndex(cfg)
-            val p = cfg.profiles.getOrNull(pi) ?: return@edit null
-            cfg.copy(profiles = cfg.profiles.toMutableList().also { it[pi] = f(p) })
-        }
-    }
-
-    fun renameProfile(name: String) = editProfile("profile-name") { it.copy(name = name.take(40)) }
-
-    /** Apps that bring this profile up when they are in front on the PC, e.g. "obs64.exe". */
-    fun setProfileApps(apps: List<String>) = editProfile("profile-apps") { p ->
-        p.copy(apps = apps.map { it.trim().lowercase() }.filter { it.isNotEmpty() }.distinct())
-    }
-
-    fun deleteProfile() {
-        val s = state ?: return
-        if (s.draft.profiles.size <= 1) {
-            say("The deck needs at least one profile")
-            return
-        }
-        val gone = s.draft.activeProfile
-        if (edit(null) { cfg ->
-                val rest = cfg.profiles.filterNot { it.id == gone }
-                cfg.copy(profiles = rest, activeProfile = rest.first().id)
-            }
-        ) {
-            state = state?.copy(
-                pageIndex = 0, selected = null,
-                homeProfile = if (s.homeProfile == gone) state!!.draft.activeProfile else s.homeProfile,
-            )
-        }
-    }
-
-    /** Makes the edited profile the one the deck opens with. */
-    fun makeHome() {
-        val s = state ?: return
-        if (s.homeProfile != s.draft.activeProfile) {
-            state = s.copy(homeProfile = s.draft.activeProfile, dirty = true)
-        }
+        state = s.copy(draft = s.draft.copy(activeProfile = id), pageIndex = 0, selected = null, editing = null, moving = null)
     }
 
     fun setPageFolder(folder: Boolean) {

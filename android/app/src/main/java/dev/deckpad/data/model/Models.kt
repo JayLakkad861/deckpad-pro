@@ -41,13 +41,47 @@ data class DeckSettings(
     /** 0 = tiles stretch to fill the screen; otherwise width / height, e.g. 1.0 = square. */
     val tileAspect: Float = 0f,
     val showLabels: Boolean = true,
+    /** flat | glass | neumorphic | outlined */
+    val tileStyle: String = "flat",
+    /** A soft light around tiles that are switched on. */
+    val glow: Boolean = false,
+    /** A wave from the finger while pressing. */
+    val ripple: Boolean = false,
+    val backdrop: Backdrop = Backdrop(),
+    /** The Dashboard's cards in order; empty = chosen automatically. */
+    val dashboard: List<DashCard> = emptyList(),
     val theme: ThemeSpec = ThemeSpec(),
+)
+
+/** What is behind the tiles. */
+@Serializable
+data class Backdrop(
+    /** theme | solid | gradient | image | animated */
+    val type: String = "theme",
+    /** "" = made from the theme's colours */
+    val color: String = "",
+    val color2: String = "",
+    /** "img:<uploaded picture>" */
+    val image: String = "",
+    /** How much a picture is darkened (0..0.9), so labels stay readable. */
+    val dim: Float = 0.35f,
+)
+
+@Serializable
+data class DashCard(
+    val metric: String,
+    /** ring | gauge | line | bar | value */
+    val type: String = "ring",
+    val warn: Float? = null,
+    val crit: Float? = null,
 )
 
 @Serializable
 data class ThemeSpec(
     /** dark | amoled | light | dynamic (Material You, Android 12+) | custom */
     val mode: String = "amoled",
+    /** "" = the theme's own | blue | mint | violet | coral | amber | "#RRGGBB" */
+    val accent: String = "",
     val custom: ThemeColors = ThemeColors(),
 )
 
@@ -117,6 +151,10 @@ data class Tile(
     val onBg: String = "",
     /** When set, the tile shows live PC data (a gauge, bar, graph or number) instead of its icon. */
     val widget: WidgetSpec? = null,
+    /** Overrides the deck's tileStyle; "" = the deck's. */
+    val style: String = "",
+    /** Overrides the deck's corner radius; -1 = the deck's. */
+    val radius: Int = -1,
 ) {
     val actionType: String? get() = action?.get("type")?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }
 }

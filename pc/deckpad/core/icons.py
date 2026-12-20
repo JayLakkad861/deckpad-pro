@@ -1,6 +1,7 @@
-"""Custom tile images uploaded from the phone (or dropped in by hand).
+"""Custom tile images and background pictures uploaded from the phone (or dropped in by hand).
 
-Every image is re-encoded as a PNG of at most 256x256 px, which also strips anything
+Every tile image is re-encoded as a PNG of at most 256x256 px, and every background as a JPEG of
+at most 1600 px. That also strips anything
 unexpected inside the original file. Images are named by content hash, so uploading the
 same picture twice stores it once. Tiles refer to them as "img:<name>".
 """
@@ -11,11 +12,12 @@ import io
 import re
 from pathlib import Path
 
-from PIL import Image, UnidentifiedImageError
+from PIL import Image, ImageOps, UnidentifiedImageError
 
 MAX_INPUT_BYTES = 4 * 1024 * 1024
 MAX_SIDE = 256
-NAME_RE = re.compile(r"^[0-9a-f]{20}\.png$")
+MAX_BACKGROUND = 1600
+NAME_RE = re.compile(r"^[0-9a-f]{20}\.(png|jpg)$")
 
 Image.MAX_IMAGE_PIXELS = 40_000_000  # refuse "decompression bomb" images
 
@@ -29,7 +31,7 @@ class IconStore:
         self.folder = Path(folder)
         self.folder.mkdir(parents=True, exist_ok=True)
 
-    def put(self, data: bytes) -> str:
+    def put(self, data: bytes, background: bool = False) -> str:
         if not data:
             raise IconError("empty image")
         if len(data) > MAX_INPUT_BYTES:
@@ -37,17 +39,22 @@ class IconStore:
         try:
             with Image.open(io.BytesIO(data)) as img:
                 img.load()
-                img = img.convert("RGBA")
-                img.thumbnail((MAX_SIDE, MAX_SIDE), Image.LANCZOS)
                 out = io.BytesIO()
-                img.save(out, format="PNG", optimize=True)
+                if background:
+                    img = ImageOps.exif_transpose(img).convert("RGB")
+                    img.thumbnail((MAX_BACKGROUND, MAX_BACKGROUND), Image.LANCZOS)
+                    img.save(out, format="JPEG", quality=85, optimize=True)
+                else:
+                    img = img.convert("RGBA")
+                    img.thumbnail((MAX_SIDE, MAX_SIDE), Image.LANCZOS)
+                    img.save(out, format="PNG", optimize=True)
         except (UnidentifiedImageError, OSError, Image.DecompressionBombError) as e:
             raise IconError(f"not a usable image: {e}") from e
-        png = out.getvalue()
-        name = hashlib.sha256(png).hexdigest()[:20] + ".png"
+        done = out.getvalue()
+        name = hashlib.sha256(done).hexdigest()[:20] + (".jpg" if background else ".png")
         path = self.folder / name
         if not path.exists():
-            path.write_bytes(png)
+            path.write_bytes(done)
         return name
 
     def get(self, name: str) -> bytes:

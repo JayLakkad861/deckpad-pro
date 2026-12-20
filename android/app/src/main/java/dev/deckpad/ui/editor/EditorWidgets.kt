@@ -14,11 +14,24 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Remove
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
@@ -34,7 +47,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.deckpad.ui.theme.parseHexColor
@@ -44,7 +59,7 @@ import java.util.Locale
 fun SectionTitle(text: String) {
     Text(
         text, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
-        color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
+        color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 12.dp, bottom = 4.dp).semantics { heading() },
     )
 }
 
@@ -69,12 +84,32 @@ fun SliderRow(
 
 @Composable
 fun SwitchRow(label: String, checked: Boolean, hint: String? = null, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().toggleable(checked, role = Role.Switch, onValueChange = onChange).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(label)
-            if (hint != null) Text(hint, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+            if (hint != null) Text(hint, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Switch(checked = checked, onCheckedChange = onChange)
+        Switch(checked = checked, onCheckedChange = null)
+    }
+}
+
+/** What an action points at, chosen in a picker: icon, name, detail, and a button that opens the picker. */
+@Composable
+fun ChosenRow(icon: ImageVector, title: String, detail: String, button: String, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceVariant)
+            .clickable(onClickLabel = button, onClick = onClick).padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Icon(icon, null, Modifier.size(28.dp), tint = MaterialTheme.colorScheme.primary)
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (detail.isNotEmpty()) {
+                Text(detail, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        FilledTonalButton(onClick = onClick) { Text(button) }
     }
 }
 
@@ -82,11 +117,11 @@ fun SwitchRow(label: String, checked: Boolean, hint: String? = null, onChange: (
 @Composable
 fun Stepper(label: String, value: Int, min: Int, max: Int, onChange: (Int) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(label, Modifier.width(72.dp))
-        FilledTonalIconButton(onClick = { onChange(value - 1) }, enabled = value > min) { Text("−", fontSize = 20.sp) }
+        Text(label, Modifier.width(96.dp))
+        FilledTonalIconButton(onClick = { onChange(value - 1) }, enabled = value > min) { Icon(Icons.Filled.Remove, "$label: less") }
         Text("$value", Modifier.width(36.dp), fontSize = 18.sp, fontWeight = FontWeight.Bold,
             textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-        FilledTonalIconButton(onClick = { onChange(value + 1) }, enabled = value < max) { Text("+", fontSize = 20.sp) }
+        FilledTonalIconButton(onClick = { onChange(value + 1) }, enabled = value < max) { Icon(Icons.Filled.Add, "$label: more") }
     }
 }
 
@@ -98,6 +133,7 @@ fun <T> ChoiceChips(options: List<Pair<T, String>>, selected: T, enabled: (T) ->
             FilterChip(
                 selected = value == selected, onClick = { onSelect(value) }, enabled = enabled(value),
                 label = { Text(label) },
+                leadingIcon = if (value == selected) ({ Icon(Icons.Filled.Check, null, Modifier.size(18.dp)) }) else null,
             )
         }
     }
@@ -108,7 +144,7 @@ fun <T> ChoiceChips(options: List<Pair<T, String>>, selected: T, enabled: (T) ->
 fun ColorRow(label: String, hex: String, themeDefault: Color, allowDefault: Boolean = true, onChange: (String) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { open = true }.padding(vertical = 6.dp),
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable(onClickLabel = "Choose a colour") { open = true }.heightIn(min = 48.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(label, Modifier.weight(1f))
@@ -129,11 +165,11 @@ fun ColorRow(label: String, hex: String, themeDefault: Color, allowDefault: Bool
 private fun Swatch(color: Color, selected: Boolean, size: Int, onClick: (() -> Unit)? = null) {
     Box(
         Modifier
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick).padding(4.dp) else Modifier)
             .size(size.dp)
             .clip(CircleShape)
             .background(color)
-            .border(if (selected) 3.dp else 1.dp, if (selected) MaterialTheme.colorScheme.primary else Color(0x55FFFFFF), CircleShape)
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
+            .border(if (selected) 3.dp else 1.dp, if (selected) MaterialTheme.colorScheme.primary else Color(0x55FFFFFF), CircleShape),
     )
 }
 
@@ -153,10 +189,10 @@ fun ColorPickerDialog(initial: String, allowDefault: Boolean, onDismiss: () -> U
         onDismissRequest = onDismiss,
         title = { Text("Choose a colour") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                     PALETTE.forEach { c ->
-                        Swatch(parseHexColor(c, Color.Black), selected = c.equals(hex, ignoreCase = true), size = 34) {
+                        Swatch(parseHexColor(c, Color.Black), selected = c.equals(hex, ignoreCase = true), size = 40) {
                             hex = c
                         }
                     }

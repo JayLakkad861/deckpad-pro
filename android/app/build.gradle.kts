@@ -19,8 +19,9 @@ android {
         applicationId = "dev.deckpad.pro"
         minSdk = 24
         targetSdk = 35
-        versionCode = 8
-        versionName = "1.0.4"
+        versionCode = 9
+        versionName = "1.1.0"
+        manifestPlaceholders["appLabel"] = "@string/app_name"
     }
 
     signingConfigs {
@@ -35,6 +36,11 @@ android {
     }
 
     buildTypes {
+        debug {
+            // Installs next to the real app, with its own pairing.
+            applicationIdSuffix = ".test"
+            manifestPlaceholders["appLabel"] = "DeckPad Test"
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true

@@ -11,11 +11,24 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import dev.deckpad.ui.DeckViewModel
+import kotlinx.coroutines.launch
 
 /** Asks for a 4-8 digit PIN. Used both to set the editing PIN and to unlock the editor. */
+/** Asks for the editing PIN and goes on with [onOk] when it is right. */
+@Composable
+fun CheckPin(vm: DeckViewModel, title: String, message: String, onDismiss: () -> Unit, onOk: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var error by remember { mutableStateOf<String?>(null) }
+    PinDialog(title, message, error, onDismiss = onDismiss, onSubmit = { pin ->
+        scope.launch { if (vm.checkEditPin(pin)) onOk() else error = "Wrong PIN" }
+    })
+}
+
 @Composable
 fun PinDialog(title: String, message: String, error: String?, onSubmit: (String) -> Unit, onDismiss: () -> Unit) {
     var pin by remember { mutableStateOf("") }

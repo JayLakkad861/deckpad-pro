@@ -48,7 +48,7 @@ Write the name and description as plain strings. DeckPad reads them without runn
 **`@plugin.action(name, label, fields=(), hint="")`**: the function receives `(args, ctx)`.
 - `args` holds every field, already checked and filled in with defaults.
 - Return a string to show it on the phone, or nothing.
-- Raise `PluginError("…")` for expected problems. Any other exception also fails the button, and its traceback goes to the Log page.
+- Raise `PluginError("…")` for expected problems. Any other exception also fails the button, and its traceback goes to the Logs page.
 - It runs on a worker thread, so waiting for a network reply is fine. Always set timeouts.
 
 **`ctx`**
@@ -56,7 +56,7 @@ Write the name and description as plain strings. DeckPad reads them without runn
 | | |
 |---|---|
 | `ctx.settings` | The plugin's settings, with defaults filled in |
-| `ctx.log` | A standard Python logger; its output is on the Log page |
+| `ctx.log` | A standard Python logger; its output is on the Logs page |
 | `ctx.run(action)` | Runs any other action, e.g. `ctx.run({"type": "media", "op": "next"})` |
 | `ctx.device` | The id of the phone that pressed the button |
 | `ctx.platform` | Keyboard, volume and window functions; see `pc/deckpad/platform/base.py` |

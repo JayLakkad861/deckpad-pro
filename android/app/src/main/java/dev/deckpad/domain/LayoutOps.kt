@@ -69,6 +69,18 @@ object LayoutOps {
 
     fun add(page: Page, tile: Tile): Page? = page.copy(tiles = page.tiles + tile).takeIf(::isValid)
 
+    /** Puts 1x1 tiles into the free cells, row by row. Returns the page and the tiles that found no room. */
+    fun fill(page: Page, tiles: List<Tile>): Pair<Page, List<Tile>> {
+        var p = page
+        tiles.forEachIndexed { i, t ->
+            val (row, col) = findFree(p) ?: return p to tiles.drop(i)
+            p = p.copy(tiles = p.tiles + t.copy(row = row, col = col, rowSpan = 1, colSpan = 1))
+        }
+        return p to emptyList()
+    }
+
+    fun freeCells(page: Page): Int = page.rows * page.cols - page.tiles.sumOf { it.rowSpan * it.colSpan }
+
     fun remove(page: Page, tileId: String): Page = page.copy(tiles = page.tiles.filterNot { it.id == tileId })
 
     /** Changes the grid size. Refused (null) if a tile would end up outside the new grid. */

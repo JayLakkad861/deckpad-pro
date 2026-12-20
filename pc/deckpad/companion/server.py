@@ -27,6 +27,7 @@ from ..core.icons import IconError
 from ..core.paths import bundled_apk
 from ..core.updates import UpdateError, installed_by_setup
 from ..server.app_server import client_view
+from ..server.library import QUESTIONS, LibraryError
 from ..server.pairing_page import build_payload, qr_png_base64
 from ..tray import autostart
 from . import backup
@@ -88,8 +89,10 @@ class CompanionServer:
         r.add_put("/api/config", self.config_put)
         r.add_get("/api/vitals", self.vitals)
         r.add_post("/api/test", self.test)
+        r.add_post("/api/profile", self.profile_show)
         r.add_post("/api/icons", self.icon_put)
         r.add_get("/api/icons/{name}", self.icon_get)
+        r.add_post("/api/library/{question}", self.library)
         r.add_post("/api/pair", self.pair)
         r.add_delete("/api/pair", self.pair_cancel)
         r.add_delete("/api/phones/{id}", self.unpair)
@@ -121,7 +124,7 @@ class CompanionServer:
             response = await handler(request)
         except ConflictError as e:
             response = web.json_response({"error": str(e), "code": "conflict"}, status=409)
-        except (ActionError, ConfigError, IconError, UpdateError) as e:
+        except (ActionError, ConfigError, IconError, LibraryError, UpdateError) as e:
             response = web.json_response({"error": str(e)}, status=400)
         except (ValueError, KeyError, TypeError, AttributeError, RecursionError) as e:
             log.warning("Bad companion request %s: %r", request.path, e)
@@ -145,11 +148,11 @@ class CompanionServer:
     # ---- state -----------------------------------------------------------------------------------
     async def state(self, request: web.Request) -> web.Response:
         app, srv = self.app, self.app.server
-        online = set(srv.clients.values())
+        online = srv.online()
         return web.json_response({
             "version": __version__, "pc": socket.gethostname(), "port": srv.port,
             "dryRun": app.platform.name == "dry-run",
-            "phones": [{**d, "online": d["id"] in online} for d in app.devices.list()],
+            "phones": [{**d, "online": d["id"] in online, **online.get(d["id"], {})} for d in app.devices.list()],
             "usb": app.adb.status if app.adb else "off",
             "revision": app.config.revision, "tileStates": srv.states.snapshot(),
             "foreground": srv.foreground, "autoProfile": srv.auto_profile,
@@ -199,6 +202,10 @@ class CompanionServer:
         await self.app.server.broadcast_config()
         return web.json_response({"revision": saved["revision"]})
 
+    async def profile_show(self, request: web.Request) -> web.Response:
+        """Switches the connected phones to a profile."""
+        return web.json_response({"phones": await self.app.server.show_profile((await request.json())["id"])})
+
     async def test(self, request: web.Request) -> web.Response:
         """Runs an action from the editor, saved or not. "delay" leaves time to click another window."""
         body = await request.json()
@@ -208,12 +215,20 @@ class CompanionServer:
                                  dumps=lambda o: json.dumps(o, default=str))
 
     async def icon_put(self, request: web.Request) -> web.Response:
-        name = await self._work(self.app.server.icons.put, await request.read())
+        background = request.query.get("kind") == "background"      # a picture for the whole screen may be larger
+        name = await self._work(self.app.server.icons.put, await request.read(), background)
         return web.json_response({"icon": f"img:{name}"})
 
     async def icon_get(self, request: web.Request) -> web.Response:
         raw = await self._work(self.app.server.icons.get, request.match_info["name"])
-        return web.Response(body=raw, content_type="image/png")
+        return web.Response(body=raw, content_type="image/jpeg" if raw[:2] == b"\xff\xd8" else "image/png")
+
+    async def library(self, request: web.Request) -> web.Response:
+        """The same questions the phone's pickers ask, e.g. POST /api/library/apps.get"""
+        question = request.match_info["question"]
+        if question not in QUESTIONS:
+            raise web.HTTPNotFound()
+        return web.json_response(await self.app.library.ask(question, await request.json(), local=True))
 
     # ---- phones ------------------------------------------------------------------------------------
     async def pair(self, request: web.Request) -> web.Response:

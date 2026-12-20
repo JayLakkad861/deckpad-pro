@@ -32,6 +32,7 @@ class SettingsStore(private val context: Context) {
         val haptics = stringPreferencesKey("haptics")          // "on" | "off" | absent
         val keepScreenOn = stringPreferencesKey("keep_screen_on")
         val immersive = booleanPreferencesKey("immersive")
+        val setup = booleanPreferencesKey("setup_open")
         val editPin = stringPreferencesKey("edit_pin_hash")
     }
 
@@ -73,6 +74,13 @@ class SettingsStore(private val context: Context) {
 
     suspend fun setImmersive(on: Boolean) {
         context.dataStore.edit { it[Keys.immersive] = on }
+    }
+
+    /** True from pairing until the first-run steps (look, starter deck) are done or skipped. */
+    val setupOpen: Flow<Boolean> = context.dataStore.data.map { it[Keys.setup] ?: false }
+
+    suspend fun setSetupOpen(open: Boolean) {
+        context.dataStore.edit { it[Keys.setup] = open }
     }
 
     // ---- editing PIN (stored on this phone only, as a salted hash) ----------------------------

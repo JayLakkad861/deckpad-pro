@@ -85,7 +85,7 @@ For each release, raise the version in `pc\deckpad\__init__.py` and `android\app
 powershell -ExecutionPolicy Bypass -File tools\release.ps1 -Notes "What changed"
 ```
 It signs the Android app, builds the Windows app with it inside, and signs the update. Attach all five files from `dist` to a GitHub release
-tagged with the version, such as `v1.0.3`.
+tagged with the version, such as `v1.1.0`.
 
 Keep the keys private and backed up. Without them, installed copies can't be updated any more. If you publish your own version,
 make your own keys, and change `applicationId` so that both apps can be installed.

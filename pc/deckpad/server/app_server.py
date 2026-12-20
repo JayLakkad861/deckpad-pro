@@ -3,6 +3,7 @@
 REST
   GET  /api/info                     -> {"app","version","protocol","name","pairing"}
   POST /api/pair {code,deviceId,deviceName} -> {"token","name"}     (only while pairing is open)
+  GET  /apps, /apps/{id}/icon        the installed apps, for paired devices (see _paired)
 WebSocket /ws  (see docs/protocol.md)
   first message must be {"t":"hello","v":1,"device":..,"token":..,"have":<revision or 0>}
 """
@@ -27,6 +28,7 @@ from ..core.config_store import ConfigError, ConfigStore, ConflictError
 from ..core.icons import IconError, IconStore
 from ..vitals import VitalsHub
 from .auth import DeviceStore, PairingManager
+from .library import QUESTIONS, Library, LibraryError
 from .live import TileStates, profile_for_app, toggle_tiles
 
 log = logging.getLogger(__name__)
@@ -36,6 +38,7 @@ CLOSE_BAD_VERSION = 4002
 CLOSE_REVOKED = 4003
 
 _DEVICE_ID = re.compile(r"^[A-Za-z0-9_\-]{8,64}\Z")
+MAX_QUESTIONS = 24    # library questions one phone can have open
 MAX_PENDING = 16      # connections that haven't proved who they are yet
 
 # Windows shell processes: focusing them doesn't change the automatic profile.
@@ -63,7 +66,13 @@ class DeckServer:
         states: TileStates | None = None,
         live_interval: float = 1.0,
         plugins=None,
+        library: Library | None = None,
     ):
+        self.library = library
+        self._questions: dict[web.WebSocketResponse, set[asyncio.Task]] = {}
+        self._wants_apps: set = set()        # phones that asked for the app list
+        if library is not None:
+            library.apps.on_change = self.push_apps_threadsafe
         self.plugins = plugins               # PluginManager, or None
         self._pending = 0
         self._wants_actions: set = set()     # phones that asked for the list of plugin actions
@@ -84,6 +93,8 @@ class DeckServer:
         self.on_paired = on_paired
         self.watch_interval = watch_interval
         self.clients: dict[web.WebSocketResponse, str] = {}
+        self.links: dict[web.WebSocketResponse, str] = {}      # usb | wifi
+        self.shown: dict[web.WebSocketResponse, str] = {}      # the profile on each phone's screen
         self.loop: asyncio.AbstractEventLoop | None = None
         self._runner: web.AppRunner | None = None
         self._site: web.TCPSite | None = None
@@ -96,6 +107,8 @@ class DeckServer:
         app.router.add_get("/api/info", self.handle_info)
         app.router.add_post("/api/pair", self.handle_pair)
         app.router.add_get("/ws", self.handle_ws)
+        app.router.add_get("/apps", self.handle_apps)
+        app.router.add_get("/apps/{id}/icon", self.handle_app_icon)
         return app
 
     async def start(self, host: str, port: int) -> None:
@@ -173,6 +186,34 @@ class DeckServer:
             self.on_paired(name)
         return web.json_response({"token": token, "name": socket.gethostname()})
 
+    def _paired(self, request: web.Request) -> None:
+        """The same proof as the WebSocket's hello: "Authorization: Bearer <token>" and "X-DeckPad-Device: <id>"."""
+        scheme, _, token = request.headers.get("Authorization", "").partition(" ")
+        if scheme.lower() != "bearer" or not self.devices.verify(request.headers.get("X-DeckPad-Device", ""), token.strip()):
+            raise web.HTTPUnauthorized(text='{"error": "unauthorized"}', content_type="application/json")
+        if problem := self._library_off():
+            raise web.HTTPForbidden(text=json.dumps({"error": problem}), content_type="application/json")
+
+    def _library_off(self) -> str | None:
+        """Looking through the PC is only useful for editing, so it is switched off together with it."""
+        if self.library is None:
+            return "This PC can't list its apps"
+        if not self.config.server_settings().get("phone_edit", True):
+            return "Editing from phones is switched off in DeckPad's settings on the PC"
+        return None
+
+    async def handle_apps(self, request: web.Request) -> web.Response:
+        self._paired(request)
+        return web.json_response(await self.library.ask("apps.get", {}))
+
+    async def handle_app_icon(self, request: web.Request) -> web.Response:
+        self._paired(request)
+        icons = (await self.library.ask("apps.icons", {"ids": [request.match_info["id"]]}))["icons"]
+        png = next(iter(icons.values()), None)
+        if png is None:
+            raise web.HTTPNotFound()
+        return web.Response(body=base64.b64decode(png), content_type="image/png")
+
     # ---- WebSocket ---------------------------------------------------------------
     async def handle_ws(self, request: web.Request) -> web.WebSocketResponse:
         # 8 MB: room for a 4 MB image upload in base64 (icon.put); normal messages are tiny.
@@ -189,6 +230,8 @@ class DeckServer:
             return ws
 
         self.clients[ws] = device_id
+        # Over USB, adb on this PC makes the connection for the phone.
+        self.links[ws] = "usb" if request.remote in ("127.0.0.1", "::1") else "wifi"
         name = self.devices.name_of(device_id)
         log.info("Device '%s' connected (%d online)", name, len(self.clients))
         try:
@@ -211,7 +254,12 @@ class DeckServer:
                     await ws.send_json({"t": "error", "code": "bad_message"})
         finally:
             self.clients.pop(ws, None)
+            self.links.pop(ws, None)
+            self.shown.pop(ws, None)
             self._wants_actions.discard(ws)
+            self._wants_apps.discard(ws)
+            for task in self._questions.pop(ws, ()):
+                task.cancel()
             if self.vitals:
                 self.vitals.unsubscribe(ws)
             log.info("Device '%s' disconnected", name)
@@ -240,7 +288,7 @@ class DeckServer:
         same = hello.get("have") == rev
         await ws.send_json({
             "t": "welcome", "v": PROTOCOL_VERSION, "server": socket.gethostname(),
-            "version": __version__, "revision": rev, "configSame": same,
+            "version": __version__, "revision": rev, "configSame": same, "profiles": True,
         })
         if not same:
             await self._send_config(ws)
@@ -254,6 +302,21 @@ class DeckServer:
 
     def _profile_msg(self) -> dict:
         return {"t": "profile", "id": self.auto_profile, "app": self.foreground}
+
+    def online(self) -> dict[str, dict]:
+        """{device id: {"link", "profile"}} of the phones that are connected."""
+        return {d: {"link": self.links.get(ws, ""), "profile": self.shown.get(ws)} for ws, d in list(self.clients.items())}
+
+    async def show_profile(self, profile_id: str) -> int:
+        """Switches every connected phone to this profile, as if it had been chosen there. Returns how many phones there are."""
+        if not any(p["id"] == profile_id for p in self.config.get()["profiles"]):
+            raise ConfigError("this profile no longer exists")
+        await self._broadcast({"t": "profile.show", "id": profile_id})
+        return len(self.clients)
+
+    def show_profile_threadsafe(self, profile_id: str) -> None:
+        if self.loop:
+            asyncio.run_coroutine_threadsafe(self.show_profile(profile_id), self.loop)
 
     async def _broadcast(self, msg: dict) -> None:
         for ws in list(self.clients):
@@ -341,9 +404,21 @@ class DeckServer:
             await self._send_config(ws)
         elif t == "press":
             await self._press(ws, device_id, data)
+        elif t == "profile.shown":
+            self.shown[ws] = str(data.get("id") or "")[:200]
         elif t == "actions.get":
             self._wants_actions.add(ws)
             await ws.send_json(self._actions_msg())
+        elif t in QUESTIONS:
+            open_ones = self._questions.setdefault(ws, set())
+            if len(open_ones) >= MAX_QUESTIONS:
+                await ws.send_json({"t": t, "id": data.get("id"), "ok": False, "error": "Too many questions at once"})
+                return
+            task = asyncio.create_task(self._answer(ws, t, data))
+            open_ones.add(task)
+            task.add_done_callback(open_ones.discard)
+        elif t == "action.test":
+            await self._test_action(ws, device_id, data)
         elif t == "config.put":
             await self._config_put(ws, device_id, data)
         elif t == "icon.put":
@@ -359,6 +434,25 @@ class DeckServer:
                 self.vitals.unsubscribe(ws)
         else:
             await ws.send_json({"t": "error", "code": "unknown_type", "type": t})
+
+    async def _answer(self, ws: web.WebSocketResponse, t: str, data: dict) -> None:
+        """Answers a picker's question with a message of the same type and id."""
+        head = {"t": t, "id": data.get("id")}
+        try:
+            if problem := self._library_off():
+                raise LibraryError(problem)
+            if t == "apps.get":
+                self._wants_apps.add(ws)
+            reply = {**head, "ok": True, **await self.library.ask(t, data)}
+        except LibraryError as e:
+            reply = {**head, "ok": False, "error": str(e)}
+        except Exception:
+            log.exception("Could not answer '%s'", t)
+            reply = {**head, "ok": False, "error": "Something went wrong on the PC. The log has the details."}
+        try:
+            await ws.send_json(reply)
+        except (ConnectionResetError, RuntimeError):
+            pass
 
     async def _press(self, ws: web.WebSocketResponse, device_id: str, data: dict) -> None:
         req_id = data.get("id")
@@ -384,6 +478,19 @@ class DeckServer:
         if isinstance(action, dict) and action.get("type") == "toggle":
             return await self._toggle(tile, action, device_id)
         return await self.runner.run(action, device=device_id)
+
+    async def _test_action(self, ws: web.WebSocketResponse, device_id: str, data: dict) -> None:
+        """Runs an action that is being edited on the phone. Only for phones that could save it as well."""
+        answer = {"t": "action.tested", "id": data.get("id")}
+        action = data.get("action")
+        if not self.config.server_settings().get("phone_edit", True):
+            answer |= {"ok": False, "error": "Editing from phones is switched off in DeckPad's settings on the PC"}
+        elif not isinstance(action, dict):
+            answer |= {"ok": False, "error": "nothing to test"}
+        else:
+            r = await self.run_action({"id": str(data.get("tile") or "_test")}, action, device_id)
+            answer |= {"ok": r.ok, "error": r.error, "value": r.value}
+        await ws.send_json(answer)
 
     async def press_from_pc(self, tile_id: str):
         """A tile's PC shortcut was pressed: runs its tap action. Returns (tile, result)."""
@@ -434,7 +541,8 @@ class DeckServer:
             return
         try:
             raw = base64.b64decode(str(data.get("data", "")), validate=True)
-            name = await asyncio.get_running_loop().run_in_executor(None, self.icons.put, raw)
+            name = await asyncio.get_running_loop().run_in_executor(
+                None, self.icons.put, raw, data.get("kind") == "background")
         except (binascii.Error, ValueError, IconError) as e:
             await ws.send_json({"t": "icon.saved", "id": req_id, "ok": False, "error": str(e)})
             return
@@ -487,6 +595,18 @@ class DeckServer:
     def push_actions_threadsafe(self) -> None:
         if self.loop:
             asyncio.run_coroutine_threadsafe(self.broadcast_actions(), self.loop)
+
+    def push_apps_threadsafe(self) -> None:
+        """Tells phones with an app list that there is a newer one. They ask for it when they need it."""
+        async def _tell():
+            for ws in list(self._wants_apps):
+                try:
+                    await ws.send_json({"t": "apps.changed"})
+                except (ConnectionResetError, RuntimeError):
+                    pass
+
+        if self.loop and self.loop.is_running():
+            asyncio.run_coroutine_threadsafe(_tell(), self.loop)
 
     def push_config_threadsafe(self) -> None:
         if self.loop:

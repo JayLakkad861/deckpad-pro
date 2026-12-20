@@ -7,13 +7,13 @@ from typing import TYPE_CHECKING
 import pystray
 from PIL import Image, ImageDraw
 
-from ..companion.window import open_in_os as _open
 from . import autostart
 
 if TYPE_CHECKING:
     from ..app import DeckPadApp
 
 log = logging.getLogger(__name__)
+WM_RBUTTONUP = 0x0205
 
 
 def make_icon_image(size: int = 64) -> Image.Image:
@@ -30,42 +30,51 @@ def make_icon_image(size: int = 64) -> Image.Image:
     return img
 
 
+class _Icon(pystray.Icon):
+    """Windows keeps a ready-made copy of the menu, so it is made anew each time it is about to be shown."""
+
+    def _on_notify(self, wparam, lparam):
+        if lparam == WM_RBUTTONUP:
+            try:
+                self.update_menu()
+            except Exception:  # an old menu is better than none
+                log.exception("Could not refresh the tray menu")
+        return super()._on_notify(wparam, lparam)
+
+
 class Tray:
     def __init__(self, app: "DeckPadApp"):
         self.app = app
-        self.icon = pystray.Icon("DeckPadPro", make_icon_image(), "DeckPad Pro", self._menu())
+        self.icon = _Icon("DeckPadPro", make_icon_image(), "DeckPad Pro", self._menu())
 
     def _menu(self) -> pystray.Menu:
         Item = pystray.MenuItem
         app = self.app
 
-        def device_items():
-            devices = app.devices.list()
-            if not devices:
-                yield Item("No paired phones", None, enabled=False)
-                return
-            for d in devices:
-                yield Item(f"Unpair {d['name']}", self._unpair_cb(d["id"]))
-            yield pystray.Menu.SEPARATOR
-            yield Item("Unpair all", lambda: app.unpair(None))
+        def profile_items():
+            online = app.server.online().values()
+            shown = {d["profile"] for d in online}
+            for p in app.config.get()["profiles"]:
+                yield Item(p["name"] or p["id"], self._show_profile(p["id"]), radio=True, enabled=bool(online),
+                           checked=lambda _, pid=p["id"]: pid in shown)
+            if not online:
+                yield pystray.Menu.SEPARATOR
+                yield Item("Connect a phone to switch", None, enabled=False)
 
         return pystray.Menu(
-            Item(lambda _: f"DeckPad Pro · {app.status_text()}", None, enabled=False),
+            Item(lambda _: app.status_text(), None, enabled=False),
             pystray.Menu.SEPARATOR,
-            Item("Open DeckPad Pro", lambda: app.open_companion(), default=True),
-            Item("Pair a new phone…", lambda: app.show_pairing()),
-            Item("Paired phones", pystray.Menu(device_items)),
+            Item("Open editor", lambda: app.open_companion("layout"), default=True),
+            Item("Switch profile", pystray.Menu(profile_items)),
+            Item("Pair a phone…", lambda: app.show_pairing()),
             pystray.Menu.SEPARATOR,
-            Item("Open data folder", lambda: _open(str(app.paths.root))),
-            Item("Open log", lambda: _open(str(app.paths.logs / "deckpad.log"))),
             Item("Start with Windows", self._toggle_autostart,
                  checked=lambda _: autostart.is_enabled(), visible=autostart.is_supported()),
-            pystray.Menu.SEPARATOR,
-            Item("Quit", self._quit),
+            Item("Quit DeckPad Pro", self._quit),
         )
 
-    def _unpair_cb(self, device_id: str):
-        return lambda: self.app.unpair(device_id)
+    def _show_profile(self, profile_id: str):
+        return lambda: self.app.server.show_profile_threadsafe(profile_id)
 
     def _toggle_autostart(self, icon, item) -> None:
         try:

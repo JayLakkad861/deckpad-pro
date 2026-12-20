@@ -2,6 +2,7 @@ package dev.deckpad.data.net
 
 import android.util.Base64
 import android.util.Log
+import dev.deckpad.data.library.Answer
 import dev.deckpad.data.model.Ack
 import dev.deckpad.data.model.DeckConfig
 import dev.deckpad.data.model.DeckJson
@@ -100,9 +101,26 @@ class DeckConnection(
     private val _autoProfile = MutableStateFlow(AutoProfile(null, null))
     val autoProfile: StateFlow<AutoProfile> = _autoProfile
 
+    /** The PC asks for this profile (its tray menu or window). */
+    private val _showProfile = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val showProfile: SharedFlow<String> = _showProfile
+    private var shownProfile: String? = null
+    @Volatile private var pcWantsProfile = false
+
+    /** Tells the PC which profile is on the screen, so its menu can mark it. Older PCs aren't told. */
+    fun tellProfile(id: String?) {
+        shownProfile = id
+        val ws = socket ?: return
+        if (pcWantsProfile && id != null) ws.send(buildJsonObject { put("t", "profile.shown"); put("id", id) }.toString())
+    }
+
     /** Actions added by plugins on the PC, for the editor. */
     private val _pluginActions = MutableStateFlow<List<PluginAction>>(emptyList())
     val pluginActions: StateFlow<List<PluginAction>> = _pluginActions
+
+    /** The PC found new apps, or some are gone. */
+    private val _appsChanged = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    val appsChanged: SharedFlow<Unit> = _appsChanged
 
     @Volatile private var socket: WebSocket? = null
     private var job: Job? = null
@@ -158,13 +176,21 @@ class DeckConnection(
     }
 
     // ---- request / response (editor saves, icon uploads) --------------------------------------
-    private val waiting = ConcurrentHashMap<Int, CompletableDeferred<JsonObject>>()
+    private val waiting = ConcurrentHashMap<Int, CompletableDeferred<JsonObject?>>()
+    private val asking: MutableSet<Int> = ConcurrentHashMap.newKeySet()
 
-    private suspend fun request(type: String, timeoutMs: Long = 15_000, fill: JsonObjectBuilder.() -> Unit): JsonObject? {
+    /** Null = not sent, no answer in time, or the connection was lost meanwhile. */
+    private suspend fun request(
+        type: String,
+        timeoutMs: Long = 15_000,
+        onSent: (Int) -> Unit = {},
+        fill: JsonObjectBuilder.() -> Unit,
+    ): JsonObject? {
         val ws = socket ?: return null
         val id = nextId.getAndIncrement()
-        val reply = CompletableDeferred<JsonObject>()
+        val reply = CompletableDeferred<JsonObject?>()
         waiting[id] = reply
+        onSent(id)
         val msg = buildJsonObject {
             put("t", type)
             put("id", id)
@@ -175,6 +201,29 @@ class DeckConnection(
         } finally {
             waiting.remove(id)
         }
+    }
+
+    /** Asks the PC a picker's question. Never throws; a failure carries a message for the user. */
+    suspend fun ask(type: String, timeoutMs: Long, fill: JsonObjectBuilder.() -> Unit): Answer<JsonObject> {
+        val offline = Answer.Failed("Not connected to the PC", offline = true)
+        if (socket == null) return offline
+        var id = 0
+        val reply = try {
+            request(type, timeoutMs, onSent = { id = it; asking += it }, fill = fill)
+        } finally {
+            asking -= id
+        } ?: return if (socket == null) offline else Answer.Failed("The PC didn't answer in time. Try again.")
+        return when {
+            reply["ok"]?.jsonPrimitive?.booleanOrNull == true -> Answer.Ok(reply)
+            reply["code"]?.jsonPrimitive?.contentOrNull == "unknown_type" ->
+                Answer.Failed("DeckPad on the PC is too old for this. Update it.")
+            else -> Answer.Failed(reply["error"]?.jsonPrimitive?.contentOrNull ?: "The PC couldn't answer")
+        }
+    }
+
+    /** Downloads an "img:..." icon the phone doesn't have yet. */
+    suspend fun ensureIcon(icon: String) {
+        IconCache.imageName(icon)?.takeUnless(icons::has)?.let { fetchIcon(it) }
     }
 
     /** Sends an edited config to the PC. [base] is the revision the edit started from. */
@@ -194,10 +243,20 @@ class DeckConnection(
         }
     }
 
+    /** Runs an action that is still being edited. Returns the text to show. */
+    suspend fun testAction(action: JsonObject, tileId: String): Answer<String> =
+        when (val a = ask("action.test", 30_000) { put("action", action); put("tile", tileId) }) {
+            is Answer.Failed -> a
+            is Answer.Ok -> Answer.Ok((a.value["value"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.ifBlank { null } ?: "It worked")
+        }
+
     /** Uploads an image; returns the "img:..." icon reference, or throws with a readable message. */
-    suspend fun uploadIcon(bytes: ByteArray): String {
+    suspend fun uploadIcon(bytes: ByteArray, background: Boolean = false): String {
         val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
-        val reply = request("icon.put", timeoutMs = 30_000) { put("data", b64) }
+        val reply = request("icon.put", timeoutMs = 30_000) {
+            if (background) put("kind", "background")
+            put("data", b64)
+        }
             ?: throw IllegalStateException("Not connected to the PC")
         if (reply["ok"]?.jsonPrimitive?.booleanOrNull != true) {
             throw IllegalStateException(reply["error"]?.jsonPrimitive?.contentOrNull ?: "Upload failed")
@@ -220,6 +279,7 @@ class DeckConnection(
             .flatMap { it.pages.asSequence() }
             .flatMap { it.tiles.asSequence() }
             .flatMap { sequenceOf(it.icon, it.onIcon) }
+            .plus(cfg.deck.backdrop.image)
             .mapNotNull { IconCache.imageName(it) }
             .filterNot(icons::has)
             .toSet()
@@ -273,7 +333,10 @@ class DeckConnection(
         val rejected = AtomicBoolean(false)
 
         fun finish(ws: WebSocket, outcome: Outcome) {
-            if (socket === ws) socket = null
+            if (socket === ws) {
+                socket = null
+                waiting.values.forEach { it.complete(null) }
+            }
             vitals.clearLive()
             if (done.compareAndSet(false, true)) cont.resume(outcome)
         }
@@ -299,6 +362,8 @@ class DeckConnection(
                         val server = obj["server"]?.jsonPrimitive?.content ?: pc.name
                         _state.value = ConnState.Connected(host, server)
                         if (vitalsOn) sendVitalsSub()
+                        pcWantsProfile = obj["profiles"]?.jsonPrimitive?.booleanOrNull == true
+                        tellProfile(shownProfile)
                         webSocket.send(buildJsonObject { put("t", "actions.get") }.toString())
                         // Config unchanged since last time: still fetch images the cache lacks.
                         if (obj["configSame"]?.jsonPrimitive?.booleanOrNull == true) {
@@ -315,6 +380,7 @@ class DeckConnection(
                         id = (obj["id"] as? JsonPrimitive)?.contentOrNull,
                         app = (obj["app"] as? JsonPrimitive)?.contentOrNull,
                     )
+                    "profile.show" -> (obj["id"] as? JsonPrimitive)?.contentOrNull?.let { _showProfile.tryEmit(it) }
                     "actions" -> (obj["plugins"] as? JsonArray)?.let { list ->
                         // One at a time: an action this app version can't read is left out, not all of them.
                         _pluginActions.value = list.mapNotNull {
@@ -325,15 +391,16 @@ class DeckConnection(
                     "vitals.meta" -> (obj["metrics"] as? JsonArray)?.let(vitals::onMeta)
                     "ack" -> runCatching { DeckJson.decodeFromJsonElement(Ack.serializer(), obj) }
                         .onSuccess { _acks.tryEmit(it) }
-                    "config.result", "icon.saved", "icon" -> {
-                        val id = obj["id"]?.jsonPrimitive?.intOrNull ?: return
-                        waiting[id]?.complete(obj)
-                    }
+                    "apps.changed" -> _appsChanged.tryEmit(Unit)
                     "error" -> {
                         val code = obj["code"]?.jsonPrimitive?.content
+                        // An older PC app doesn't say which question it didn't understand.
+                        if (code == "unknown_type") asking.forEach { waiting[it]?.complete(obj) }
                         if (code == "unauthorized" || code == "protocol_version") rejected.set(true)
                         Log.w(TAG, "PC error: $text")
                     }
+                    // Everything else answers a request: saving, icons, and the pickers' questions.
+                    else -> obj["id"]?.jsonPrimitive?.intOrNull?.let { waiting[it]?.complete(obj) }
                 }
             }
 

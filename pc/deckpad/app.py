@@ -22,6 +22,7 @@ from .plugins import PluginManager, PluginSource
 from .server import tls
 from .server.app_server import DeckServer
 from .server.auth import DeviceStore, PairingManager
+from .server.library import Library
 from .server.live import TileStates
 from .server.pairing_page import build_payload, write_pairing_page
 from .server.usb import AdbReverseWatcher
@@ -68,11 +69,13 @@ class DeckPadApp:
         self.plugins = PluginManager(self.paths.plugins, self.paths.plugin_state)
         self.plugins.reload()
         plugin_source = PluginSource(self.plugins)
+        icons = IconStore(self.paths.icons)
+        self.library = Library(self.runner, self.config, icons, self.paths.library)
         self.server = DeckServer(
             self.config, self.devices, self.pairing, self.runner,
             tls.server_ssl_context(self.paths.cert, self.paths.key),
             on_paired=self._on_paired,
-            icons=IconStore(self.paths.icons),
+            icons=icons,
             states=TileStates(self.paths.states),
             vitals=VitalsHub(
                 VitalsSampler(lambda: [
@@ -80,6 +83,7 @@ class DeckPadApp:
                 interval=int(settings.get("vitals_interval_ms", 1000)) / 1000.0,
             ),
             plugins=self.plugins,
+            library=self.library,
         )
         self.plugins.on_change = self.server.push_actions_threadsafe
         self.companion = CompanionServer(self)
@@ -134,6 +138,7 @@ class DeckPadApp:
             _message_box(msg)
             raise SystemExit(1)
         self.hotkeys.start()
+        self.library.apps.refresh_if_stale()      # so the list is ready before someone opens a picker
         if self.adb:
             self.adb.start()
         if not self.devices.list():
@@ -151,6 +156,7 @@ class DeckPadApp:
             self._loop.call_soon_threadsafe(self._loop.stop)
         if self._thread:
             self._thread.join(timeout=5)
+        self.library.close()
         self.runner.shutdown()
         self.stopped.set()
 
@@ -175,15 +181,17 @@ class DeckPadApp:
             self.adb = AdbReverseWatcher(self.port, new["adb_path"]) if new["adb_reverse"] else None
             if self.adb:
                 self.adb.start()
+        if new["app_folders"] != old["app_folders"]:
+            self.library.apps.refresh()
         self.server.vitals.interval = new["vitals_interval_ms"] / 1000.0
         if new["lhm_url"] != old["lhm_url"]:
             await loop.run_in_executor(None, self.server.vitals.sampler.close)  # reopens with the new address
         return new
 
     # ---- user actions (tray / console) ------------------------------------------
-    def open_companion(self) -> None:
+    def open_companion(self, page: str = "") -> None:
         if self.companion.port:
-            open_window(self.companion.url)
+            open_window(self.companion.url + (f"&page={page}" if page else ""))
 
     def show_pairing(self) -> str:
         """Opens the window on its pairing card. Without the window (or in console mode): makes a code,
@@ -207,11 +215,15 @@ class DeckPadApp:
         self.server.disconnect_device(device_id)
 
     def status_text(self) -> str:
-        online = len(self.server.clients)
-        parts = [f"{online} connected" if online else "no phone connected"]
-        if self.adb:
-            parts.append(self.adb.status)
-        return " · ".join(parts)
+        """One line for the tray menu."""
+        online = self.server.online()
+        if len(online) > 1:
+            return f"{len(online)} phones connected"
+        for device, at in online.items():
+            name = next((d["name"] for d in self.devices.list() if d["id"] == device), "Phone")
+            how = {"usb": " over USB", "wifi": " over Wi-Fi"}.get(at["link"], "")
+            return f"{name} connected{how}"
+        return "No phone connected" + (f" · {self.adb.status}" if self.adb else "")
 
     def _on_paired(self, name: str) -> None:
         self.notify(f"Paired with {name}")

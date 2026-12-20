@@ -1,91 +1,131 @@
-// The Deck page: a preview of the phone you can rearrange, and an inspector for what is selected.
-import { actionForm, keysField } from './actions.js';
-import { drawFace, drawIcon, themeColors } from './face.js';
-import { Doc, MAX_GRID, actionTypes, allPages, allTiles, clone, copyPage, copyProfile, cssColor, findFree, gridFits, moveOrSwap,
-  newId, resize, thresholds, tileAt, vitalsPage } from './model.js';
-import { api, button, confirmBox, dialog, fill, glyph, guarded, h, iconButton, numberRow, pack, pickFile, row, selectRow,
-  sliderRow, switchRow, tabs, textRow, areaRow, toast } from './ui.js';
+// The layout editor: a preview of the phone you can rearrange, and the Actions library that uses the same preview.
+// The panel with the settings is in inspector.js.
+import { drawFace, drawScreen, faceContext, geometry, place, SCREEN } from './face.js';
+import { renderPanel, targets } from './inspector.js';
+import { catalog, makeTile } from './library.js';
+import { css } from './look.js';
+import { Doc, allPages, allTiles, clone, copyPage, findFree, isValid, moveOrSwap, newId, resize, tileAt, vitalsPage } from './model.js';
+import { leave, play, positions, settle, turn } from './motion.js';
+import { pickApps } from './picker.js';
+import { follow } from './themes.js';
+import { api, button, dialog, fill, glyph, guarded, h, iconButton, menu, toast } from './ui.js';
 
-const S = {
-  doc: null, profileId: null, pageId: null, tileId: null, app: null,
-  tab: 'look', trigger: 'action', pageTab: 'page', portrait: false, showOn: false, clip: null, saving: false,
+/** Shared with inspector.js. el = the parts of the page while it is open. mode: layout | library */
+export const S = {
+  doc: null, profileId: null, pageId: null, tileId: null, app: null, el: null, mode: 'layout',
+  tab: 'action', trigger: 'action', pageTab: 'page', showOn: false, clip: null, saving: false, savedAt: 0, problem: '',
+  live: localStorage.getItem('live') !== 'off',
 };
-const live = {
+export const live = {
   values: {}, metas: new Map(), past: new Map(),
   history(metric, seconds) {
     const now = Date.now();
     return (this.past.get(metric) ?? []).map(([t, v]) => [(now - t) / 1000, v]).filter(([age]) => age <= seconds);
   },
 };
-let el = null;      // { bar, stage, tools, panel, banner } while the page is open
 
-const profile = () => S.doc.cfg.profiles.find((p) => p.id === S.profileId) ?? S.doc.cfg.profiles[0];
-const page = () => profile().pages.find((p) => p.id === S.pageId) ?? profile().pages[0];
-const tile = () => page().tiles.find((t) => t.id === S.tileId);
-const nameOf = (x) => x.name || x.id;
+export const profile = () => S.doc.cfg.profiles.find((p) => p.id === S.profileId) ?? S.doc.cfg.profiles[0];
+export const page = () => profile().pages.find((p) => p.id === S.pageId) ?? profile().pages[0];
+export const tile = () => page().tiles.find((t) => t.id === S.tileId);
+export const nameOf = (x) => x.name || x.id;
 const tileIds = () => new Set(allTiles(S.doc.cfg).map((t) => t.id));
 const pageIds = () => new Set(allPages(S.doc.cfg).map((p) => p.id));
+const online = () => S.app?.phones.filter((p) => p.online) ?? [];
 
 export const isDirty = () => !!S.doc?.dirty;
+/** Other pages that show the deck (Profiles) are redrawn when it changes. */
+export const watchers = new Set();
 
 // ---- loading and saving -------------------------------------------------------------------
+let undoToast = null;
 async function load() {
   const { config, revision } = await api('GET', 'config');
   S.doc = new Doc(config, revision);
-  S.profileId ??= config.activeProfile;
-  S.pageId ??= profile().pages[0].id;
+  leave(undoToast);
+  S.problem = '';
+  if (!config.profiles.some((p) => p.id === S.profileId)) S.profileId = config.activeProfile;
+  if (!profile().pages.some((p) => p.id === S.pageId)) S.pageId = profile().pages[0].id;
+  if (!tile()) S.tileId = null;
+  follow(config.deck.theme);
 }
-
+export async function ensureLoaded(app) {
+  S.app = app;
+  if (!S.doc || (!S.doc.dirty && !S.saving && S.doc.revision < app.revision)) await load();
+}
 export async function reload() {
   await load();
   renderAll();
 }
 
-const save = guarded(async (force = false) => {
-  if (S.saving || (!S.doc.dirty && !force)) return;
+let timer = null;
+/** With live sync, a change goes to the phone as soon as you pause for a moment. */
+function schedule() {
+  clearTimeout(timer);
+  if (S.live) timer = setTimeout(() => { if (S.dragging) schedule(); else save(); }, 600);
+}
+
+async function save(force = false) {
+  clearTimeout(timer);
+  if (S.saving) { schedule(); return; }
+  if (!S.doc.dirty && !force) return;
   S.saving = true;
-  renderBar();
-  const sent = JSON.stringify(S.doc.cfg);
+  renderStatus();
+  const { doc } = S;
+  const sent = JSON.stringify(doc.cfg);
+  let next = '';
   try {
-    const r = await api('PUT', 'config', { config: S.doc.cfg, base: S.doc.revision, force });
-    S.doc.markSaved(sent, r.revision);
-    const online = S.app?.phones.some((p) => p.online);
-    toast(online ? 'Saved. The phone is up to date.' : 'Saved. The phone gets it when it connects.');
+    const r = await api('PUT', 'config', { config: doc.cfg, base: doc.revision, force });
+    doc.markSaved(sent, r.revision);
+    S.problem = '';
+    if (!S.live) toast(online().length ? 'Saved. The phone is up to date.' : 'Saved. The phone gets it when it connects.');
   } catch (e) {
-    if (e.code !== 'conflict') throw e;
-    const pick = await dialog('The deck was changed somewhere else', (close) => [
-      h('p', {}, 'Someone saved the deck on the phone (or edited config.json) after you opened it here. Only one version can stay.'),
-      h('div.actions', {}, button('Cancel', () => close()), button('Load the other version', () => close('theirs')),
-        button('Keep mine', () => close('mine'), 'primary'))]);
-    if (pick === 'theirs') await reload();
-    if (pick === 'mine') { S.saving = false; await save(true); }
+    if (e.code === 'conflict') {
+      next = await dialog('The deck was changed somewhere else', (close) => [
+        h('p', {}, 'Someone saved the deck on the phone (or edited config.json) after you opened it here. Only one version can stay.'),
+        h('div.actions', {}, button('Decide later', () => close()), button('Load the other version', () => close('theirs')),
+          button('Keep mine', () => close('mine'), 'primary'))]);
+      if (!next) S.problem = 'the deck was also changed on the phone';
+    } else {
+      S.problem = e.message;
+      if (!S.live) toast(e.message, 'error');
+    }
   } finally {
     S.saving = false;
-    renderBar();
-    renderBanner();
+    S.savedAt = performance.now();
   }
-});
+  if (next === 'theirs') await guarded(reload)();
+  if (next === 'mine') { await save(true); return; }
+  renderStatus();
+  renderBanner();
+  if (S.live && !S.problem && S.doc.dirty) schedule();
+}
 
-/** Called with each new state from the PC app (every two seconds). */
-export function onState(app) {
+/** Called with each new state from the PC app (every two seconds). asked = when the question was sent. */
+export function onState(app, asked) {
   const before = S.app;
   S.app = app;
-  if (!el || !S.doc) return;
-  if (app.revision !== S.doc.revision && !S.saving && !S.doc.dirty) guarded(reload)();
-  if (JSON.stringify([before?.plugins, before?.hotkeyErrors]) !== JSON.stringify([app.plugins, app.hotkeyErrors])) renderPanel();
-  renderBanner();
+  if (!S.doc) return;
+  // An answer to a question from before the last save still has the old revision.
+  if (app.revision !== S.doc.revision && !S.saving && !S.doc.dirty && asked > S.savedAt) guarded(reload)();
+  if (S.el) {
+    if (JSON.stringify([before?.plugins, before?.hotkeyErrors]) !== JSON.stringify([app.plugins, app.hotkeyErrors])) {
+      if (S.mode === 'library') renderLibrary(); else renderPanel();
+    }
+    if (JSON.stringify(before?.phones) !== JSON.stringify(app.phones)) { renderStatus(); renderTools(); if (!S.dragging) renderStage(); }
+    renderBanner();
+    if (S.showOn) drawTiles();
+  }
   if (before) {
     for (const t of allTiles(S.doc.cfg)) {
       const why = app.hotkeyErrors[t.id];
       if (why && why !== before.hotkeyErrors[t.id]) toast(`The PC shortcut of “${t.label || 'a button'}” doesn’t work: ${why}.`, 'error');
     }
   }
-  if (S.showOn) drawTiles();
 }
 
 /** Live numbers, only while something on screen shows them. */
 export const pollVitals = async () => {
-  if (!el || !S.doc || document.hidden || !(page().tiles.some((t) => t.widget) || (tile() && S.tab === 'live'))) return;
+  if (!S.el || !S.doc || document.hidden || !(page().tiles.some((t) => t.widget) || (tile() && S.tab === 'live'))) return;
   const first = live.metas.size === 0;
   const r = await api('GET', 'vitals');
   live.values = r.values;
@@ -102,118 +142,171 @@ export const pollVitals = async () => {
 };
 
 // ---- edits --------------------------------------------------------------------------------
-/** structural: the inspector has to be rebuilt too (typing in a field leaves it alone). */
-function edit(key, fn, structural = false) {
+/** structural: the panel has to be rebuilt too (typing in a field leaves it alone). */
+export function edit(key, fn, structural = false) {
   if (!S.doc.edit(key, fn)) return;
-  renderBar();
-  renderStage();
+  changed();
   if (structural) renderPanel();
 }
-const editTile = (key, fn, structural) => edit(key && `${S.tileId}:${key}`, () => fn(tile()), structural);
-const setTiles = (tiles, key = null) => edit(key, () => { page().tiles = tiles; }, true);
+function changed() {
+  leave(undoToast);
+  follow(S.doc.cfg.deck.theme);
+  renderBar();
+  renderStage();
+  watchers.forEach((f) => f());
+  schedule();
+}
+export const editTile = (key, fn, structural) => edit(key && `${S.tileId}:${key}`, () => fn(tile()), structural);
+export const setTiles = (tiles, key = null) => edit(key, () => { page().tiles = tiles; }, true);
 
-function select(id) {
+export function select(id) {
   S.tileId = id;
   renderStage();
-  renderPanel();
+  if (S.mode === 'library') renderLibraryFoot(); else renderPanel();
 }
-function openPage(id) { S.pageId = id; S.tileId = null; renderAll(); }
-function openProfile(id) { S.profileId = id; S.pageId = profile().pages[0].id; S.tileId = null; renderAll(); }
+export function openPage(id) { S.pageId = id; S.tileId = null; renderAll(); }
+export function openProfile(id) { S.profileId = id; S.pageId = profile().pages[0].id; S.tileId = null; renderAll(); }
 
-function addTile(row, col) {
-  const id = newId('t', tileIds());
-  edit(null, () => page().tiles.push({ id, row, col, rowSpan: 1, colSpan: 1, label: 'New', icon: 'mi:star' }));
-  S.tab = 'look';
-  select(id);
+/** Puts new buttons on the page: the first at `spot` if it is free, the others in the next free cells. */
+function addTiles(list, spot = null) {
+  let last = null;
+  let left = 0;
+  edit(null, () => {
+    const ids = tileIds();
+    const pg = page();
+    for (const src of list) {
+      const t = { row: 0, col: 0, rowSpan: 1, colSpan: 1, label: '', icon: '', ...src, id: newId('t', ids) };
+      const tries = [spot && { ...t, ...spot }, spot && { ...t, ...spot, rowSpan: 1, colSpan: 1 }];
+      const free = findFree(pg, t.rowSpan, t.colSpan);
+      const one = findFree(pg);
+      tries.push(free && { ...t, ...free }, one && { ...t, ...one, rowSpan: 1, colSpan: 1 });
+      const at = tries.find((x) => x && isValid({ ...pg, tiles: [...pg.tiles, x] }));
+      spot = null;
+      if (!at) { left++; continue; }
+      ids.add(at.id);
+      pg.tiles.push(at);
+      last = at.id;
+    }
+  });
+  if (left) toast(`${left === 1 ? 'One button' : `${left} buttons`} didn’t fit. Make the grid larger or add a page.`, 'error');
+  if (last) select(last);
+  return last;
 }
-function paste(src = S.clip) {
+
+const addEntry = guarded(async (entry, spot) => {
+  if (!spot && !findFree(page())) { toast('This page is full. Make the grid larger or add a page.', 'error'); return; }
+  const t = await makeTile(entry, targets());
+  if (!t) return;
+  S.tab = t.widget ? 'live' : 'action';
+  S.trigger = 'action';
+  if (addTiles([t], spot) && S.mode === 'library') offerUndo(`“${t.label}” is on the deck.`);
+});
+
+/** The question behind every + on the deck. */
+async function askWhat(spot) {
+  const what = await dialog('What should the button do?', (close) => [
+    h('div.inline', {}, button('Several apps at once…', () => close('apps')), button('Empty button', () => close('empty'))),
+    ...catalog(S.app?.plugins ?? [], close, null, { autofocus: true })], 'large');
+  if (what === 'apps') {
+    const list = await pickApps(true);
+    if (list) addTiles(list.map(({ label, icon, action }) => ({ label: label.slice(0, 40), icon: icon || 'mi:apps', action })), spot);
+  } else if (what === 'empty') {
+    S.tab = 'action';
+    addTiles([{ label: 'New button', icon: 'mi:star' }], spot);
+  } else if (what) await addEntry(what, spot);
+}
+
+export function paste(src = S.clip) {
   if (!src) return;
-  const spot = findFree(page(), src.rowSpan ?? 1, src.colSpan ?? 1);
-  const one = spot ?? findFree(page());
-  if (!one) { toast('There is no free space on this page. Make the grid larger first.', 'error'); return; }
-  const copy = { ...clone(src), id: newId('t', tileIds()), ...one, ...(spot ? {} : { rowSpan: 1, colSpan: 1 }) };
-  delete copy.pcHotkey;      // a shortcut can belong to one button only
-  edit(null, () => page().tiles.push(copy));
-  select(copy.id);
+  const { pcHotkey, ...rest } = clone(src);      // a shortcut can belong to one button only
+  addTiles([rest]);
 }
-function removeTile() {
-  if (!tile()) return;
-  const id = S.tileId;
+export function removeTile() {
+  const t = tile();
+  if (!t) return;
   S.tileId = null;
-  setTiles(page().tiles.filter((t) => t.id !== id));
+  setTiles(page().tiles.filter((x) => x.id !== t.id));
+  if (S.mode === 'library') renderLibraryFoot();
+  offerUndo(`“${t.label || 'Button'}” is deleted.`);
+}
+/** Only until the next change: Undo takes back the latest one. */
+function offerUndo(text) {
+  undoToast = toast(text, '', { label: 'Undo', run: () => history('undo') });
 }
 function history(step) {
   if (!S.doc[step]()) return;
+  changed();
   if (!tile()) S.tileId = null;
   renderAll();
 }
 
 // ---- preview ------------------------------------------------------------------------------
-// A 20:9 phone, like the Realme 6i: 800 x 360 dp in landscape.
-function geometry() {
-  const d = S.doc.cfg.deck;
-  const [w, hgt] = S.portrait ? [360, 800] : [800, 360];
-  const room = el.stage.getBoundingClientRect();
-  const px = Math.max(0.2, Math.min((room.width - 56) / w, (room.height - 56) / hgt, 1.6));
-  const { rows, cols } = page();
-  const gap = d.tileSpacing * px;
-  const pad = d.pagePadding * px;
-  const [W, H] = [w * px - 2 * pad, hgt * px - 2 * pad];
-  let cw = Math.max(0, (W - gap * (cols - 1)) / cols);
-  let ch = Math.max(0, (H - gap * (rows - 1)) / rows);
-  if (d.tileAspect > 0) { if (cw / ch > d.tileAspect) cw = ch * d.tileAspect; else ch = cw / d.tileAspect; }
-  const x0 = pad + (W - (cw * cols + gap * (cols - 1))) / 2;
-  const y0 = pad + (H - (ch * rows + gap * (rows - 1))) / 2;
-  return {
-    px, width: w * px, height: hgt * px, cw, ch, gap,
-    box: (t) => ({ left: x0 + t.col * (cw + gap), top: y0 + t.row * (ch + gap),
-      width: cw * (t.colSpan ?? 1) + gap * ((t.colSpan ?? 1) - 1), height: ch * (t.rowSpan ?? 1) + gap * ((t.rowSpan ?? 1) - 1) }),
-    cellAt: (x, y) => ({ row: Math.floor((y - y0 + gap / 2) / (ch + gap)), col: Math.floor((x - x0 + gap / 2) / (cw + gap)) }),
-  };
+function measure() {
+  const room = S.el.stage.getBoundingClientRect();
+  return geometry(S.doc.cfg.deck, page(), profile().pages,
+    Math.max(0.2, Math.min((room.width - 56) / SCREEN[0], (room.height - 56) / SCREEN[1], 1.8)));
 }
-const place = (node, b) => Object.assign(node.style, Object.fromEntries(Object.entries(b).map(([k, v]) => [k, `${v}px`])));
 
 let faces = new Map();
+let shown = null;        // { g, screen, pageId, at, profileId } of the last drawing
 function renderStage() {
-  if (!el) return;
-  const g = geometry();
-  const deck = S.doc.cfg.deck;
-  const theme = themeColors(deck.theme);
-  const refocus = el.stage.contains(document.activeElement);
-  const screen = h('div.screen', { style: { width: `${g.width}px`, height: `${g.height}px`, background: theme.background },
-    onpointerdown: (e) => { if (e.target === screen) select(null); } });
+  if (!S.el) return;
+  const g = measure();
+  const ctx = faceContext(S.doc.cfg.deck);
+  const refocus = S.el.stage.contains(document.activeElement);
+  // The same page at the same size: what moved glides there. Another page: it comes in from its side.
+  const last = shown?.screen.isConnected && shown.g.px === g.px ? shown : null;
+  const before = last?.pageId === page().id ? positions(last.screen) : null;
+  const parts = new Map([...faces].map(([id, f]) => [id, f[0].dataset.part]));
+  const phone = online()[0];
+  const screen = drawScreen(g, ctx, page(), profile().pages,
+    { link: phone ? { wifi: 'Wi-Fi', usb: 'USB' }[phone.link] ?? '' : null, profile: S.doc.cfg.profiles.length > 1 ? nameOf(profile()) : '' });
+  screen.addEventListener('pointerdown', (e) => { if (!e.target.closest('button')) select(null); });
   for (let r = 0; r < page().rows; r++) {
     for (let c = 0; c < page().cols; c++) {
       if (tileAt(page(), r, c)) continue;
       const add = h('button.empty', { type: 'button', title: 'Add a button here', 'aria-label': `Add a button at row ${r + 1}, column ${c + 1}`,
-        style: { borderRadius: `${deck.tileRadius * g.px}px`, color: theme.text }, onclick: () => addTile(r, c) }, glyph('add', 22));
+        style: { borderRadius: `${Math.min(ctx.deck.tileRadius * g.px, g.cw / 2, g.ch / 2)}px`, color: css(ctx.theme.text) }, onclick: () => askWhat({ row: r, col: c }) }, glyph('add', 22));
       place(add, g.box({ row: r, col: c }));
       screen.append(add);
     }
   }
   faces = new Map();
   for (const t of page().tiles) {
-    const face = h('span.face');
+    const face = h('span.face', { 'data-part': parts.get(t.id) });
     const node = h('button.tile', { type: 'button', 'aria-pressed': String(t.id === S.tileId), 'data-id': t.id,
       'aria-label': `${t.label || t.widget?.metric || 'Button'}, row ${t.row + 1}, column ${t.col + 1}`,
-      onpointerdown: (e) => drag(e, t.id, node, g, screen), onclick: () => { if (S.tileId !== t.id) select(t.id); } }, face);
+      onpointerdown: (e) => drag(e, t.id, node, g, screen), onclick: () => { if (S.tileId !== t.id) select(t.id); }, oncontextmenu: (e) => tileMenu(e, t) }, face);
     place(node, g.box(t));
-    if (t.id === S.tileId) node.append(h('span.grip', { title: 'Drag to resize', onpointerdown: (e) => stretch(e, t, node, g) }));
+    if (t.id === S.tileId) node.append(h('span.grip', { title: 'Drag to resize (or Shift + arrow keys)', onpointerdown: (e) => stretch(e, t, node, g) }));
     faces.set(t.id, [face, g.box(t), g.px]);
     screen.append(node);
   }
-  el.stage.replaceChildren(screen);
+  S.el.stage.replaceChildren(screen);
+  const at = profile().pages.indexOf(page());
+  shown = { g, screen, pageId: page().id, at, profileId: profile().id };
   drawTiles();
+  if (before) settle(screen, before);
+  else if (last) turn(screen, last.profileId === profile().id ? Math.sign(at - last.at) : 0);
   if (refocus && S.tileId) screen.querySelector(`[data-id="${CSS.escape(S.tileId)}"]`)?.focus({ preventScroll: true });
 }
 
 function drawTiles() {
-  const { deck } = S.doc.cfg;
-  const theme = themeColors(deck.theme);
+  const ctx = faceContext(S.doc.cfg.deck);
   for (const t of page().tiles) {
     const f = faces.get(t.id);
-    if (f) drawFace(f[0], t, deck, theme, f[1].width, f[1].height, f[2], live, S.showOn && t.action?.type === 'toggle');
+    if (f) drawFace(f[0], t, ctx, f[1].width, f[1].height, f[2], live, S.showOn && t.action?.type === 'toggle');
   }
+}
+
+function tileMenu(e, t) {
+  e.preventDefault();
+  if (S.tileId !== t.id) select(t.id);
+  const node = S.el.stage.querySelector(`[data-id="${CSS.escape(t.id)}"]`);
+  const copy = () => { S.clip = clone(t); renderTools(); };
+  menu(node, [
+    ...(S.mode === 'library' ? [['Edit in the layout editor', () => S.go('layout')]] : []),
+    ['Duplicate', () => paste(t)], ['Copy', copy], ['Cut', () => { copy(); removeTile(); }], null, ['Delete', removeTile, { danger: true }]]);
 }
 
 function drag(e, id, node, g, screen) {
@@ -226,6 +319,7 @@ function drag(e, id, node, g, screen) {
     const [dx, dy] = [ev.clientX - start[0], ev.clientY - start[1]];
     if (!ghost) {
       if (Math.hypot(dx, dy) < 5) return;
+      S.dragging = true;
       node.setPointerCapture(ev.pointerId);
       node.classList.add('dragging');
       ghost = h('div.ghost', { style: { borderRadius: `${S.doc.cfg.deck.tileRadius * g.px}px` } });
@@ -244,10 +338,10 @@ function drag(e, id, node, g, screen) {
     removeEventListener('pointerup', up);
     removeEventListener('pointercancel', up);
     if (!ghost) return;
+    S.dragging = false;
     S.tileId = id;
     if (target?.tiles) setTiles(target.tiles);
-    renderStage();
-    renderPanel();
+    select(id);
   };
   addEventListener('pointermove', move);
   addEventListener('pointerup', up);
@@ -259,6 +353,7 @@ function stretch(e, t, node, g) {
   e.stopPropagation();
   const box = node.getBoundingClientRect();
   let best = null;
+  S.dragging = true;
   const move = (ev) => {
     const cs = Math.max(1, Math.round((ev.clientX - box.left + g.gap) / (g.cw + g.gap)));
     const rs = Math.max(1, Math.round((ev.clientY - box.top + g.gap) / (g.ch + g.gap)));
@@ -271,6 +366,7 @@ function stretch(e, t, node, g) {
     removeEventListener('pointermove', move);
     removeEventListener('pointerup', up);
     removeEventListener('pointercancel', up);
+    S.dragging = false;
     if (best) setTiles(best); else renderStage();
   };
   addEventListener('pointermove', move);
@@ -278,8 +374,54 @@ function stretch(e, t, node, g) {
   addEventListener('pointercancel', up);
 }
 
+/** Drags an action out of the library onto a free cell. Without moving, it is a click. */
+function grab(e, entry) {
+  if (e.button !== 0) return;
+  const start = [e.clientX, e.clientY];
+  let chip = null;
+  let ghost = null;
+  let spot = null;
+  let inside = false;
+  const move = (ev) => {
+    if (!chip) {
+      if (Math.hypot(ev.clientX - start[0], ev.clientY - start[1]) < 6) return;
+      S.dragging = true;
+      chip = h('div.drag-chip', {}, glyph(entry.icon, 20), entry.label);
+      ghost = h('div.ghost', { style: { borderRadius: `${S.doc.cfg.deck.tileRadius * shown.g.px}px` } });
+      document.body.append(chip);
+      shown.screen.append(ghost);
+    }
+    chip.style.transform = `translate(${ev.clientX + 12}px, ${ev.clientY + 12}px)`;
+    const r = shown.screen.getBoundingClientRect();
+    const cell = shown.g.cellAt(ev.clientX - r.left, ev.clientY - r.top);
+    inside = cell.row >= 0 && cell.col >= 0 && cell.row < page().rows && cell.col < page().cols;
+    spot = inside && !tileAt(page(), cell.row, cell.col) ? cell : null;
+    ghost.hidden = !inside;
+    ghost.classList.toggle('no', !spot);
+    if (inside) place(ghost, shown.g.box(cell));
+  };
+  const up = (ev) => {
+    removeEventListener('pointermove', move);
+    removeEventListener('pointerup', up);
+    removeEventListener('pointercancel', up);
+    if (!chip) return;
+    S.dragging = false;
+    chip.remove();
+    ghost.remove();
+    addEventListener('click', notAClick, true);      // the end of a drag is not a click
+    setTimeout(() => removeEventListener('click', notAClick, true));
+    if (ev.type !== 'pointerup') return;
+    if (spot) addEntry(entry, spot);
+    else if (inside) toast('That place is taken. Drop it on a free one.');
+  };
+  addEventListener('pointermove', move);
+  addEventListener('pointerup', up);
+  addEventListener('pointercancel', up);
+}
+const notAClick = (e) => { e.stopPropagation(); e.preventDefault(); };
+
 function onKey(e) {
-  if (!el || !S.doc || document.querySelector('dialog[open]')) return;
+  if (!S.el || !S.doc || document.querySelector('dialog[open], .menu')) return;
   const ctrl = e.ctrlKey || e.metaKey;
   const key = e.key.toLowerCase();
   if (ctrl && key === 's') { e.preventDefault(); save(); return; }
@@ -289,7 +431,7 @@ function onKey(e) {
   if (ctrl && key === 'z') run(() => history(e.shiftKey ? 'redo' : 'undo'));
   else if (ctrl && key === 'y') run(() => history('redo'));
   else if (ctrl && key === 'v') run(() => paste());
-  else if (t && ctrl && key === 'c') run(() => { S.clip = clone(t); toast('Button copied. Ctrl+V pastes it on any page.'); });
+  else if (t && ctrl && key === 'c') run(() => { S.clip = clone(t); renderTools(); toast('Button copied. Ctrl+V pastes it on any page.'); });
   else if (t && ctrl && key === 'd') run(() => paste(t));
   else if (t && key === 'delete') run(removeTile);
   else if (t && key === 'escape') run(() => select(null));
@@ -305,40 +447,43 @@ function onKey(e) {
 
 // ---- top bar ------------------------------------------------------------------------------
 function renderBar() {
-  if (!el) return;
+  if (!S.el) return;
   const p = profile();
-  const dirty = S.doc.dirty;
-  fill(el.bar,
-    h('div.profile', {},
-      h('select', { 'aria-label': 'Profile', 'data-k': 'profile', value: p.id, onchange: (e) => openProfile(e.target.value) },
-        S.doc.cfg.profiles.map((x) => h('option', { value: x.id, selected: x.id === p.id }, nameOf(x)))),
-      iconButton('add', 'New profile', newProfile)),
-    h('div.pages', { role: 'tablist', 'aria-label': 'Pages' },
-      p.pages.map((pg) => h('button.tab', { type: 'button', role: 'tab', 'aria-selected': String(pg.id === page().id), 'data-k': `pg-${pg.id}`,
-        onclick: () => openPage(pg.id) }, pg.folder && glyph('folder', 14), nameOf(pg))),
-      iconButton('add', 'New page', newPage)),
+  fill(S.el.bar,
+    h('select.profile', { 'aria-label': 'Profile', 'data-k': 'profile', onchange: (e) => openProfile(e.target.value) },
+      S.doc.cfg.profiles.map((x) => h('option', { value: x.id, selected: x.id === p.id }, nameOf(x)))),
+    h('div.pages', { role: 'group', 'aria-label': 'Pages' },
+      p.pages.map((pg) => h('button.tab', { type: 'button', 'aria-pressed': String(pg.id === page().id), 'data-k': `pg-${pg.id}`,
+        onclick: () => openPage(pg.id) }, pg.folder && glyph('folder', 14), nameOf(pg)))),
+    iconButton('add', 'New page', newPage, { 'data-k': 'newpage' }),
     h('div.end', {},
       iconButton('undo', 'Undo (Ctrl+Z)', () => history('undo'), { disabled: !S.doc.past.length }),
-      iconButton('redo', 'Redo (Ctrl+Y)', () => history('redo'), { disabled: !S.doc.future.length }),
-      button(S.saving ? 'Saving…' : dirty ? 'Save' : 'Saved', () => save(), 'primary', { disabled: !dirty || S.saving, title: 'Ctrl+S' })));
+      iconButton('redo', 'Redo (Ctrl+Y)', () => history('redo'), { disabled: !S.doc.future.length }), S.el.status));
+  renderStatus();
+}
+
+/** Where the changes are: on the phone, saved on the PC, or not saved and why. */
+function renderStatus() {
+  if (!S.el || !S.doc) return;
+  const { dirty } = S.doc;
+  const names = online().map((p) => p.name).join(', ');
+  const failed = S.problem && dirty;
+  const [icon, text, kind] = S.saving ? ['sync', 'Saving…', '']
+    : failed ? ['warning', 'Not saved', '.error']
+      : dirty ? ['edit', S.live ? 'Saving…' : 'Not saved yet', '']
+        : names ? ['check', 'On the phone', '.ok'] : ['save', 'Saved on the PC', ''];
+  fill(S.el.status, h(`span.sync${kind}`, { title: failed ? S.problem : names || 'The phone gets it when it connects' }, glyph(icon, 16), text),
+    (!S.live || failed) && button(S.live ? 'Try again' : 'Save', () => save(), 'primary', { disabled: !dirty || S.saving, title: 'Ctrl+S', 'data-k': 'save' }));
 }
 
 function renderBanner() {
-  if (!el) return;
-  const changed = S.app && S.app.revision !== S.doc.revision && S.doc.dirty && !S.saving;
-  fill(el.banner, changed && h('div.banner', {},
-    h('span.grow', {}, 'The deck was also changed on the phone. Your changes here aren’t saved yet.'),
-    button('Load the phone’s version', guarded(reload))));
+  if (!S.el) return;
+  const both = S.app && S.app.revision > S.doc.revision && S.doc.dirty && !S.saving;
+  const why = S.problem && S.doc.dirty;
+  fill(S.el.banner, (both || why) && h('div.banner', { role: 'alert' }, glyph('warning', 18),
+    h('span.grow', {}, both ? 'The deck was also changed on the phone. Your changes here aren’t saved yet.' : `This can’t be saved yet: ${S.problem}`),
+    both && button('Load the phone’s version', guarded(reload))));
 }
-
-const newProfile = () => {
-  const n = S.doc.cfg.profiles.length + 1;
-  const p = { id: newId('profile_', new Set(S.doc.cfg.profiles.map((x) => x.id))), name: `Profile ${n}`, apps: [],
-    pages: [{ id: newId('p', pageIds()), name: 'Main', rows: 3, cols: 5, tiles: [] }] };
-  edit(null, (c) => c.profiles.push(p));
-  S.pageTab = 'profile';
-  openProfile(p.id);
-};
 
 const newPage = async () => {
   const add = (pg) => { edit(null, () => profile().pages.push(pg)); S.pageTab = 'page'; openPage(pg.id); };
@@ -351,7 +496,7 @@ const newPage = async () => {
   if (kind === 'plain') add({ id, name: `Page ${n}`, rows: 3, cols: 5, tiles: [] });
   if (kind === 'folder') {
     add({ id, name: 'Folder', rows: 3, cols: 5, folder: true, tiles: [
-      { id: newId('t', tileIds()), row: 0, col: 0, rowSpan: 1, colSpan: 1, label: 'Back', icon: '↩', action: { type: 'back' } }] });
+      { id: newId('t', tileIds()), row: 0, col: 0, rowSpan: 1, colSpan: 1, label: 'Back', icon: 'mi:undo', action: { type: 'back' } }] });
   }
   if (kind === 'copy') { const c = copyPage(page(), S.doc.cfg); c.name = `${nameOf(page())} copy`; add(c); }
   if (kind === 'vitals') {
@@ -360,309 +505,78 @@ const newPage = async () => {
   }
 };
 
-// ---- inspector: a button ------------------------------------------------------------------
-const PALETTE = ['#212121', '#37474F', '#757575', '#B71C1C', '#E53935', '#FB8C00', '#FDD835', '#43A047', '#00695C', '#00ACC1',
-  '#1565C0', '#3949AB', '#6A1B9A', '#D81B60'];
-
-/** Swatch, hex box and quick colours. "" = the theme's own colour. */
-function colorRow(label, hex, fallback, onPick, { required } = {}) {
-  return row(label, (id) => {
-    const swatch = h('input.swatch', { type: 'color', value: (cssColor(hex) ?? fallback).slice(0, 7).toLowerCase(), 'aria-label': `${label}: pick`,
-      oninput: (e) => { box.value = e.target.value.toUpperCase(); box.classList.remove('bad'); onPick(box.value); } });
-    const box = h('input.hex', { id, type: 'text', value: hex ?? '', placeholder: required ? '' : 'Theme', 'data-k': label, spellcheck: 'false', maxlength: 9,
-      oninput: (e) => {
-        const v = e.target.value.trim();
-        const css = cssColor(v);
-        const ok = css || (!v && !required);
-        box.classList.toggle('bad', !ok);
-        if (!ok) return;
-        if (css) swatch.value = css.slice(0, 7).toLowerCase();
-        onPick(v.toUpperCase());
-      } });
-    const quick = h('div.palette', {}, PALETTE.map((c) => h('button', { type: 'button', title: c, 'aria-label': `${label} ${c}`, style: { background: c },
-      onclick: () => { box.value = c; swatch.value = c.toLowerCase(); box.classList.remove('bad'); onPick(c); } })));
-    return h('div', {}, h('div.color', {}, swatch, box, !required && button('Theme', () => { box.value = ''; box.classList.remove('bad'); onPick(''); }, 'quiet')), quick);
-  });
-}
-
-function iconRow(label, key) {
-  const t = tile();
-  return row(label, (id) => h('div.inline', {},
-    h('button.icon-pick', { id, type: 'button', 'data-k': key, onclick: guarded(async () => {
-      const icon = await pickIcon(t[key] ?? '');
-      if (icon !== undefined) editTile(null, (x) => { x[key] = icon; }, true);
-    }) }, t[key] ? drawIcon(t[key], 26, 'currentColor') : null, t[key] ? 'Change…' : 'Choose…'),
-    t[key] && button('Remove', () => editTile(null, (x) => { x[key] = ''; }, true), 'quiet')));
-}
-
-function pickIcon(current) {
-  return dialog('Choose an icon', (close) => {
-    const grid = h('div.icon-grid');
-    const draw = (q) => {
-      const names = Object.keys(pack.icons).filter((n) => n.replaceAll('_', ' ').includes(q.trim().toLowerCase()));
-      grid.replaceChildren(
-        ...names.map((n) => h(`button${current === `mi:${n}` ? '.on' : ''}`, { type: 'button', title: n.replaceAll('_', ' '), 'aria-label': n.replaceAll('_', ' '),
-          onclick: () => close(`mi:${n}`) }, glyph(n, 26))),
-        ...(q.trim() ? [] : pack.emoji.map((x) => h('button.emoji', { type: 'button', 'aria-label': x, onclick: () => close(x) }, x))));
-      if (!names.length && q.trim()) grid.append(h('p.hint', {}, 'No icon with that name. Use a picture, or type an emoji below.'));
-    };
-    draw('');
-    const own = h('input', { type: 'text', maxlength: 8, placeholder: 'Win + . opens the emoji list', 'aria-label': 'Emoji or short text',
-      value: current.startsWith('mi:') || current.startsWith('img:') ? '' : current });
-    return [
-      h('input', { type: 'search', placeholder: 'Search icons', 'aria-label': 'Search icons', autofocus: true, oninput: (e) => draw(e.target.value) }),
-      grid,
-      h('form.inline', { onsubmit: (e) => { e.preventDefault(); if (own.value.trim()) close(own.value.trim()); } }, own, h('button', { type: 'submit' }, 'Use this text')),
-      h('div.actions', {}, button('Cancel', () => close()), button('Use a picture…', guarded(async () => {
-        const file = await pickFile('image/*');
-        if (!file) return;
-        if (file.size > 4 * 1024 * 1024) throw new Error('That picture is larger than 4 MB.');
-        close((await api('POST', 'icons', file)).icon);
-      }), 'primary'))];
-  }, 'wide');
-}
-
-function lookTab(t) {
-  const deck = S.doc.cfg.deck;
-  const theme = themeColors(deck.theme);
-  const set = (key) => (v) => editTile(key, (x) => { x[key] = v; });
-  const size = (key, d) => {
-    const tiles = resize(page(), t.id, (t.rowSpan ?? 1) + (key === 'rowSpan' ? d : 0), (t.colSpan ?? 1) + (key === 'colSpan' ? d : 0));
-    if (tiles) setTiles(tiles); else toast('Another button is in the way, or the page ends here.', 'error');
-  };
-  const stepper = (label, key) => row(label, (id) => h('div.stepper', {}, button('−', () => size(key, -1), 'icon', { 'aria-label': `${label}: smaller`, 'data-k': `${key}-`, disabled: (t[key] ?? 1) <= 1 }),
-    h('output', { id }, t[key] ?? 1), button('+', () => size(key, 1), 'icon', { 'aria-label': `${label}: larger`, 'data-k': `${key}+` })));
-  return [
-    textRow('Label', t.label, (v) => set('label')(v.slice(0, 40)), { k: 'label' }),
-    !t.widget && iconRow('Icon', 'icon'),
-    h('div.two', {}, stepper('Columns wide', 'colSpan'), stepper('Rows high', 'rowSpan')),
-    selectRow('Label position', t.labelPos ?? 'bottom', [['bottom', 'Below the icon'], ['top', 'Above the icon'], ['hidden', 'Hidden'], ['only', 'Label only, no icon']], set('labelPos'), { k: 'labelPos' }),
-    switchRow('Bold label', t.bold, set('bold')),
-    !t.widget && switchRow('Own icon size', t.iconScale != null, (on) => editTile(null, (x) => { if (on) x.iconScale = deck.iconScale; else delete x.iconScale; }, true)),
-    !t.widget && t.iconScale != null && sliderRow('Icon size', t.iconScale, 0.1, 0.9, 0.01, (v) => `${Math.round(v * 100)}%`, set('iconScale'), { k: 'iconScale' }),
-    h('h3', {}, 'Colours'),
-    colorRow('Background', t.bg, theme.tile, set('bg')),
-    colorRow('Text and icon', t.fg, theme.text, set('fg')),
-    h('details', { open: !!(t.bg2 || t.borderWidth || t.pressedBg) }, h('summary', {}, 'More: gradient, border, pressed'),
-      colorRow('Fade to (gradient)', t.bg2, cssColor(t.bg) ?? theme.tile, set('bg2')),
-      sliderRow('Border', t.borderWidth ?? 0, 0, 8, 1, (v) => (v ? `${v} dp` : 'None'), set('borderWidth'), { k: 'borderWidth' }),
-      colorRow('Border colour', t.border, theme.accent, set('border')),
-      colorRow('While pressed', t.pressedBg, theme.tile, set('pressedBg'))),
-    t.action?.type === 'toggle' && [
-      h('h3', {}, 'While it is on'),
-      h('p.hint', {}, 'Leave these empty to only outline the button.'),
-      textRow('Label', t.onLabel, set('onLabel'), { k: 'onLabel' }), iconRow('Icon', 'onIcon'), colorRow('Background while on', t.onBg, theme.accent, set('onBg'))],
-  ];
-}
-
-const NEEDS_FOCUS = ['hotkey', 'text', 'window'];
-async function test(t, action) {
-  const types = actionTypes(action);
-  if (types.has('system') && !(await confirmBox('Run this now?', 'This action can lock, sleep, sign out, restart or shut down this PC. Save your work first.', 'Run it', true))) return;
-  const delay = NEEDS_FOCUS.some((x) => types.has(x)) ? 3 : 0;
-  if (delay) toast('Click the window it should act on. It runs in 3 seconds.');
-  const r = await api('POST', 'test', { tile: t.id, action, delay });
-  if (!r.ok) toast(r.error, 'error');
-  else toast(`${S.app?.dryRun ? 'Dry run: keys, sound and apps were only logged.' : 'Done.'}${typeof r.value === 'string' ? ` ${r.value}` : ''}`);
-}
-
-function actionTab(t) {
-  const key = S.trigger;
-  const p = profile();
-  const ctx = {
-    folders: p.pages.filter((x) => x.folder).map((x) => [x.id, nameOf(x)]),
-    profiles: S.doc.cfg.profiles.map((x) => [x.id, nameOf(x)]),
-    plugins: S.app?.plugins ?? [],
-  };
-  const a = t[key];
-  return [
-    tabs([['action', 'Tap'], ['holdAction', 'Long press'], ['doubleAction', 'Double tap']].map(([k, n]) => [k, t[k] ? `${n} •` : n]), key,
-      (v) => { S.trigger = v; renderPanel(); }, 'Gesture'),
-    key === 'doubleAction' && a && h('p.hint', {}, 'With a double tap set, a single tap waits about 0.3 seconds to see whether a second one follows.'),
-    actionForm(a ?? null, (next, structural) => editTile(key, (x) => { if (next) x[key] = next; else delete x[key]; }, structural), ctx),
-    key === 'action' && a && switchRow('Ask before running', t.confirm, (v) => editTile(null, (x) => { x.confirm = v; }), { hint: 'The phone shows “Are you sure?” first.' }),
-    key === 'action' && a && !['folder', 'back', 'profile'].includes(a.type) && [
-      keysField({ label: 'Keyboard shortcut on this PC', key: 'pcHotkey', hint: 'Optional. Runs this button from any program, such as ctrl+alt+f1. Works after you save.' },
-        t.pcHotkey, (keys) => editTile('pcHotkey', (x) => { if (keys.length) x.pcHotkey = keys; else delete x.pcHotkey; })),
-      S.app?.hotkeyErrors?.[t.id] && h('p.error', { role: 'alert' }, `This shortcut doesn’t work: ${S.app.hotkeyErrors[t.id]}.`)],
-    a && !['folder', 'back', 'profile'].includes(a.type) && button('Test on this PC', guarded(() => test(t, tile()[key]))),
-  ];
-}
-
-function liveTab(t) {
-  const w = t.widget;
-  const set = (key) => (v) => editTile(`w-${key}`, (x) => { if (v == null || v === '') delete x.widget[key]; else x.widget[key] = v; });
-  const levels = (x, metric, type) => {
-    const [warn, crit] = type === 'graph' ? [null, null] : thresholds(metric);
-    for (const [k, v] of [['warn', warn], ['crit', crit]]) if (v == null) delete x[k]; else x[k] = v;
-  };
-  const kind = selectRow('Show as', w?.type ?? '', [['', 'Nothing (a normal button)'], ['gauge', 'Gauge'], ['bar', 'Bar'], ['graph', 'Graph'], ['value', 'Number']],
-    (v) => editTile(null, (x) => {
-      if (!v) delete x.widget;
-      else if (x.widget) x.widget.type = v;
-      else { x.widget = { type: v, metric: 'cpu.usage' }; levels(x.widget, 'cpu.usage', v); }
-    }, true), { k: 'wtype', hint: w ? null : 'A live value from this PC instead of the icon. The button can still have actions.' });
-  if (!w) return [kind];
-  const groups = new Map();
-  for (const m of live.metas.values()) {
-    const g = m.key.startsWith('cpu.core.') ? 'CPU cores' : m.group || 'Other';
-    groups.set(g, [...(groups.get(g) ?? []), m]);
-  }
-  const meta = live.metas.get(w.metric);
-  return [
-    kind,
-    row('Value', (id) => {
-      const s = h('select', { id, 'data-k': 'metric', onchange: (e) => editTile(null, (x) => {
-        x.widget.metric = e.target.value;
-        delete x.widget.max;
-        levels(x.widget, e.target.value, w.type);
-      }, true) },
-      !meta && h('option', { value: w.metric }, live.metas.size ? `${w.metric} (not reported right now)` : w.metric),
-      [...groups].map(([g, list]) => h('optgroup', { label: g }, list.map((m) => h('option', { value: m.key }, m.label)))));
-      s.value = w.metric;
-      return s;
-    }, /^cpu\.(temp|power|clock)$/.test(w.metric) ? 'Needs LibreHardwareMonitor running on this PC. See Settings.' : null),
-    h('div.two', {}, numberRow('Amber from', w.warn, set('warn'), { k: 'warn', empty: true, step: 'any' }), numberRow('Red from', w.crit, set('crit'), { k: 'crit', empty: true, step: 'any' })),
-    h('p.hint', {}, 'Make red lower than amber when low values are the bad ones, such as a battery.'),
-    numberRow('Full scale', w.max, set('max'), { k: 'max', empty: true, min: 0, step: 'any', placeholder: meta?.max ? String(meta.max) : 'Automatic' }),
-    w.type === 'graph' && sliderRow('Time shown', w.span ?? 60, 10, 120, 5, (v) => `${v} s`, set('span'), { k: 'span' }),
-    colorRow('Normal colour', w.color, themeColors(S.doc.cfg.deck.theme).accent, set('color')),
-  ];
-}
-
-// ---- inspector: page, profile, style --------------------------------------------------------
-function pageTab() {
-  const pg = page();
-  const p = profile();
-  const i = p.pages.indexOf(pg);
-  const set = (key, fn, structural) => edit(`${pg.id}:${key}`, () => fn(page()), structural);
-  const grid = (key) => (v) => {
-    const next = { rows: pg.rows, cols: pg.cols, [key]: v };
-    if (gridFits(page(), next.rows, next.cols)) set(key, (x) => { x[key] = v; });
-    else toast('Some buttons would fall off. Move or delete them first.', 'error');
-  };
-  const move = (d) => edit(null, () => { const [x] = profile().pages.splice(i, 1); profile().pages.splice(i + d, 0, x); }, true);
-  return [
-    textRow('Name', pg.name, (v) => set('name', (x) => { x.name = v; }), { k: 'pname' }),
-    h('div.two', {}, numberRow('Rows', pg.rows, grid('rows'), { k: 'rows', min: 1, max: MAX_GRID }), numberRow('Columns', pg.cols, grid('cols'), { k: 'cols', min: 1, max: MAX_GRID })),
-    switchRow('Folder page', pg.folder, (v) => {
-      if (v && p.pages.filter((x) => !x.folder).length === 1) { toast('A profile needs at least one page that isn’t a folder.', 'error'); renderPanel(); return; }
-      set(null, (x) => { x.folder = v; }, true);
-    }, { hint: 'Hidden from swiping. A button with the action “Open a folder page” opens it.' }),
-    h('div.inline', {}, button('Move left', () => move(-1), '', { disabled: i === 0 }), button('Move right', () => move(1), '', { disabled: i === p.pages.length - 1 })),
-    h('div.inline', {}, button('Delete page', async () => {
-      if (p.pages.filter((x) => !x.folder && x !== pg).length === 0) { toast('A profile needs at least one page that isn’t a folder.', 'error'); return; }
-      if (pg.tiles.length && !(await confirmBox(`Delete “${nameOf(pg)}”?`, `Its ${pg.tiles.length} buttons go with it. Undo brings it back until you close this window.`, 'Delete page', true))) return;
-      edit(null, () => profile().pages.splice(i, 1));
-      openPage(profile().pages[Math.max(0, i - 1)].id);
-    }, 'danger')),
-    h('h3', {}, 'Keyboard'),
-    h('p.hint', {}, 'Arrows move the selected button, Shift+arrows resize it. Ctrl+C, Ctrl+V and Ctrl+D copy, paste and duplicate. Delete removes it.'),
-  ];
-}
-
-function profileTab() {
-  const p = profile();
-  const cfg = S.doc.cfg;
-  return [
-    textRow('Name', p.name, (v) => edit(`${p.id}:name`, () => { profile().name = v; }), { k: 'prname' }),
-    switchRow('Use when nothing else fits', cfg.activeProfile === p.id, (v) => { if (v) edit(null, (c) => { c.activeProfile = p.id; }, true); else renderPanel(); }, { hint: 'One profile is always the default.' }),
-    areaRow('Switch to it when one of these apps is in front', (p.apps ?? []).join('\n'), (s) => edit(`${p.id}:apps`, () => {
-      profile().apps = s.split(/[\n,]/).map((x) => x.trim().toLowerCase()).filter(Boolean);
-    }), { k: 'apps', rows: 3, hint: 'One per line, such as obs64.exe or code.exe. Task Manager > Details shows the names.' }),
-    S.app?.foreground && h('p.hint', {}, `In front just now: ${S.app.foreground}`),
-    h('div.inline', {}, button('Duplicate profile', () => {
-      const copy = copyProfile(p, cfg, `${nameOf(p)} copy`);
-      edit(null, (c) => c.profiles.push(copy));
-      openProfile(copy.id);
-    }), button('Delete profile', async () => {
-      if (!(await confirmBox(`Delete “${nameOf(p)}”?`, `All ${p.pages.length} pages go with it. Undo brings it back until you close this window.`, 'Delete profile', true))) return;
-      edit(null, (c) => {
-        c.profiles = c.profiles.filter((x) => x.id !== p.id);
-        if (c.activeProfile === p.id) c.activeProfile = c.profiles[0].id;
-      });
-      openProfile(S.doc.cfg.activeProfile);
-    }, 'danger', { disabled: cfg.profiles.length === 1 })),
-  ];
-}
-
-function styleTab() {
-  const d = S.doc.cfg.deck;
-  const set = (key) => (v) => edit(`deck:${key}`, (c) => { c.deck[key] = v; });
-  const pct = (v) => `${Math.round(v * 100)}%`;
-  const dp = (v) => `${v} dp`;
-  const custom = (key, label) => colorRow(label, d.theme.custom[key], themeColors(d.theme)[key], (v) => edit(`theme:${key}`, (c) => { c.deck.theme.custom[key] = v; }), { required: true });
-  return [
-    selectRow('Theme', d.theme.mode, [['amoled', 'Black (best for OLED)'], ['dark', 'Dark'], ['light', 'Light'], ['dynamic', 'Phone wallpaper (Android 12+)'], ['custom', 'My own colours']],
-      (v) => edit(null, (c) => { c.deck.theme.mode = v; }, true), { k: 'theme' }),
-    d.theme.mode === 'dynamic' && h('p.hint', {}, 'The phone picks the colours, so this preview shows the dark theme.'),
-    d.theme.mode === 'custom' && [custom('background', 'Page'), custom('tile', 'Buttons'), custom('text', 'Text'), custom('accent', 'Accent')],
-    h('h3', {}, 'Sizes'),
-    sliderRow('Icon size', d.iconScale, 0.05, 0.9, 0.01, pct, set('iconScale'), { k: 's1' }),
-    sliderRow('Label size', d.labelScale, 0.04, 0.4, 0.01, pct, set('labelScale'), { k: 's2' }),
-    sliderRow('Corner radius', d.tileRadius, 0, 64, 1, dp, set('tileRadius'), { k: 's3' }),
-    sliderRow('Space between buttons', d.tileSpacing, 0, 48, 1, dp, set('tileSpacing'), { k: 's4' }),
-    sliderRow('Space around the page', d.pagePadding, 0, 64, 1, dp, set('pagePadding'), { k: 's5' }),
-    selectRow('Button shape', String([0, 1, 1.5, 0.75].includes(d.tileAspect) ? d.tileAspect : 'other'), [['0', 'Fill the screen'], ['1', 'Square'], ['1.5', 'Wide (3:2)'], ['0.75', 'Tall (3:4)'],
-      ...([0, 1, 1.5, 0.75].includes(d.tileAspect) ? [] : [['other', `Set on the phone (${d.tileAspect})`]])],
-    (v) => { if (v !== 'other') set('tileAspect')(Number(v)); }, { k: 'aspect' }),
-    switchRow('Show labels', d.showLabels, set('showLabels')),
-    h('h3', {}, 'Touch'),
-    switchRow('Vibrate on press', d.haptics, set('haptics')),
-    switchRow('Click sound', d.clickSound, set('clickSound')),
-    switchRow('React on touch, not on release', d.fireOnDown, set('fireOnDown'), { hint: 'Faster, but swiping can press a button by accident.' }),
-    switchRow('Keep the phone’s screen on', d.keepScreenOn, set('keepScreenOn')),
-  ];
-}
-
-function renderPanel() {
-  if (!el) return;
-  const t = tile();
-  if (!t) {
-    fill(el.panel, tabs([['page', 'Page'], ['profile', 'Profile'], ['style', 'Style']], S.pageTab, (v) => { S.pageTab = v; renderPanel(); }, 'Settings for'),
-      h('div.body', {}, { page: pageTab, profile: profileTab, style: styleTab }[S.pageTab]()));
-    return;
-  }
-  fill(el.panel,
-    h('div.tile-tools', {}, h('b.grow.clip', {}, t.label || t.widget?.metric || 'Button'),
-      iconButton('copy', 'Duplicate (Ctrl+D)', () => paste(t)), iconButton('delete', 'Delete (Del)', removeTile),
-      button('✕', () => select(null), 'icon', { title: 'Close (Esc)', 'aria-label': 'Close' })),
-    tabs([['look', 'Look'], ['action', 'Action'], ['live', 'Live data']], S.tab, (v) => { S.tab = v; renderPanel(); if (v === 'live') pollVitals().catch(() => {}); }, 'Button settings'),
-    h('div.body', {}, { look: lookTab, action: actionTab, live: liveTab }[S.tab](t)));
-}
-
+// ---- below the preview, and the library ------------------------------------------------------
 function renderTools() {
-  if (!el) return;
-  fill(el.tools,
-    tabs([['land', 'Landscape'], ['port', 'Portrait']], S.portrait ? 'port' : 'land', (v) => { S.portrait = v === 'port'; renderTools(); renderStage(); }, 'Phone orientation'),
-    h('label.check', {}, h('input', { type: 'checkbox', checked: S.showOn, 'data-k': 'on', onchange: (e) => { S.showOn = e.target.checked; drawTiles(); } }), 'Show toggles as on'),
-    S.clip && button('Paste button', () => paste()));
+  if (!S.el) return;
+  const phones = online();
+  const elsewhere = phones.some((p) => p.profile && p.profile !== profile().id);
+  fill(S.el.tools,
+    h('span.phone-name', {}, glyph('phone', 16), h('span.clip', {}, phones.length ? phones.map((p) => p.name).join(', ') : 'No phone connected')),
+    elsewhere && button('Show this profile on the phone', guarded(() => showOnPhone(profile())), 'quiet', { 'data-k': 'show' }),
+    h('span.grow'),
+    S.clip && button('Paste button', () => paste(), 'quiet', { 'data-k': 'paste' }),
+    h('label.check', {}, h('input', { type: 'checkbox', checked: S.showOn, 'data-k': 'on', onchange: (e) => { S.showOn = e.target.checked; drawTiles(); } }), 'Show switches as on'),
+    h('label.check', { title: 'Changes reach the phone by themselves. Undo works as always.' }, h('input', { type: 'checkbox', checked: S.live, 'data-k': 'live', onchange: (e) => {
+      S.live = e.target.checked;
+      localStorage.setItem('live', S.live ? 'on' : 'off');
+      renderStatus();
+      schedule();
+    } }), 'Live sync'));
+}
+export async function showOnPhone(p) {
+  if (isDirty()) await save();
+  const { phones } = await api('POST', 'profile', { id: p.id });
+  toast(phones ? `The phone shows “${nameOf(p)}”.` : 'No phone is connected.');
+}
+
+function renderLibrary() {
+  if (!S.el || S.mode !== 'library') return;
+  S.el.foot = h('div.library-foot');
+  S.el.panel.replaceChildren(h('h2', {}, 'Actions library'), h('p.hint', {}, 'Drag an action onto the deck, or click it to use the next free place.'),
+    ...catalog(S.app?.plugins ?? [], (e) => addEntry(e, null), grab), S.el.foot);
+  renderLibraryFoot();
+}
+function renderLibraryFoot() {
+  const t = tile();
+  fill(S.el.foot, t && h('div.chosen', {}, h('div.grow', {}, h('b.clip', {}, t.label || 'Button'), h('p.hint', {}, 'Selected')),
+    iconButton('delete', 'Delete (Del)', removeTile), button('Edit', () => S.go('layout'), 'primary')));
 }
 
 function renderAll() {
+  watchers.forEach((f) => f());
+  if (!S.el) return;
   renderBar();
   renderBanner();
   renderTools();
   renderStage();
-  renderPanel();
+  if (S.mode === 'library') renderLibraryFoot(); else renderPanel();
 }
 
 // ---- page life cycle ----------------------------------------------------------------------
 let observer = null;
-export async function open(main, app) {
-  S.app = app;
-  if (!S.doc || (!S.doc.dirty && S.doc.revision !== app.revision)) await load();
-  el = { bar: h('header.bar'), banner: h('div'), stage: h('div.stage'), tools: h('div.tools'), panel: h('aside.panel', { 'aria-label': 'Inspector' }) };
-  main.replaceChildren(h('div.deck', {}, h('div.canvas', {}, el.bar, el.banner, el.stage, el.tools), el.panel));
+/** mode: layout | library. go(page) switches to another page of the window. */
+export async function open(main, app, mode, go) {
+  await ensureLoaded(app);
+  S.mode = mode;
+  S.go = go;
+  S.el = { bar: h('header.bar'), banner: h('div'), stage: h('div.stage'), tools: h('div.tools'), status: h('div.status-box', { role: 'status' }),
+    panel: h(`aside.panel${mode === 'library' ? '.library' : ''}`, { 'aria-label': mode === 'library' ? 'Actions' : 'Settings' }) };
+  main.replaceChildren(h('div.deck', {}, h('div.canvas', {}, h('h1.hidden', {}, mode === 'library' ? 'Actions library' : 'Layout editor'),
+    S.el.bar, S.el.banner, S.el.stage, S.el.tools), S.el.panel));
+  if (mode === 'library') renderLibrary();
   renderAll();
-  observer = new ResizeObserver(() => renderStage());
-  observer.observe(el.stage);
+  observer = new ResizeObserver(() => { if (!S.dragging) renderStage(); });
+  observer.observe(S.el.stage);
   pollVitals().catch(() => {});
 }
 export function close() {
   observer?.disconnect();
-  el = null;
+  S.el = null;
 }
 
 addEventListener('keydown', onKey);
-addEventListener('beforeunload', (e) => { if (isDirty()) e.preventDefault(); });
+addEventListener('beforeunload', (e) => {
+  if (!isDirty()) return;
+  if (S.live) save();
+  e.preventDefault();
+});

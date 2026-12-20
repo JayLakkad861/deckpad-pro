@@ -29,6 +29,7 @@ class Paths:
         self.logs = self.root / "logs"
         self.pairing_page = self.root / "pairing.html"
         self.icons = self.root / "icons"
+        self.library = self.root / "library"      # found apps, their icons, favorites and pinned folders
         self.states = self.root / "states.json"
         self.plugins = self.root / "plugins"
         self.plugin_state = self.root / "plugins.json"

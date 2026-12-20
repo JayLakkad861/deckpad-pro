@@ -1,5 +1,33 @@
 # Changelog
 
+## 1.1.0
+- **New look for the phone app**, with a menu for Deck, Dashboard, Profiles and Settings. Dark, AMOLED black, light and Material You
+  themes, five accent colours, four button styles and five kinds of background. Changes show at once.
+- **Dashboard** with rings, gauges and graphs for the PC. Choose the cards, their order and when they warn.
+- Hold a button to edit, duplicate, move or delete it. Deleting can be undone.
+- New editor on the phone: drag buttons to move them, drag the corner to resize, and test an action before you save it.
+- Starter decks for gaming, streaming, productivity and development, and a short setup the first time.
+- The PC finds your installed apps with their icons: Start menu, Windows' list of programs, Microsoft Store apps, Epic games and
+  folders with portable programs that you choose.
+- **Pick instead of type.** On the phone you choose apps from a searchable list, files and folders by browsing the PC, and websites
+  from your bookmarks. The button gets the name and icon by itself. You can add several apps at once, also while the PC is off.
+- Shortcuts can be tapped together or recorded from the PC's keyboard.
+- New action "Sound output" switches between speakers and headphones. Media buttons can control one chosen app.
+- Windows and profile apps can be chosen from the apps that are open on the PC.
+- Phones can look through Desktop, Documents, Downloads and Program Files to pick a file. You choose the folders in Settings.
+- Website buttons can get the site's name and icon, and your browser bookmarks can be listed.
+- The Android app always runs in landscape.
+- **New window on the PC** with a sidebar: Devices, Layout editor, Actions library, Profiles, Plugins, Logs and Settings. It takes the
+  theme and accent of your deck, or the colours you choose.
+- **Live sync:** what you change in the window is on the phone a moment later. Switch it off to save by hand.
+- Actions library: search for an action, then click it or drag it onto the deck.
+- The window has the same pickers as the phone for apps, files, websites, sound outputs, media apps and open windows.
+- Profiles are shown as small pictures of the deck. New ones can start from a starter deck.
+- Buttons glide to their new place when you move them, on the phone and in the window. Gauges move smoothly between values, and a
+  button shakes when its action fails. Nothing moves when animations are switched off in Android or Windows.
+- The moving background needs far less work from the phone.
+- Tray menu: see which phone is connected, switch its profile, open the editor. Unpairing is now under Devices.
+
 ## 1.0.4
 - The update check works on PCs where it failed with "can't reach GitHub: certificate verify failed". If you have 1.0.3, download this version yourself.
 - The same certificate problem is fixed for plugins that open web addresses.

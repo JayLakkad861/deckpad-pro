@@ -5,6 +5,18 @@ You can set up everything in the DeckPad window or on the phone. This page is fo
 Open the file from the DeckPad window: **Settings → Open config.json**. Save it and the phone updates within about a second. If the file has a mistake,
 DeckPad ignores the change and keeps the last good version. Style fields and live-data tiles are listed in [protocol.md](protocol.md).
 
+## What phones can look through
+
+While you make a button, a phone can list the PC's apps and look through a few folders. It sees names, sizes and dates, never
+what is in a file. These are in the `server` section:
+
+| Setting | Meaning |
+|---|---|
+| `browse_folders` | Folders phones may look through, with everything in them. `desktop`, `documents`, `downloads` and `program_files` stand for the Windows folders; any other folder is a full path, e.g. `"D:\\Games"`. `[]` switches browsing off. Also in the window: **Settings → Folders**. |
+| `app_folders` | Extra folders to search for portable programs, e.g. `["D:\\Tools"]` |
+
+With `"phone_edit": false` phones can't see any of this.
+
 ## Example buttons
 
 ```jsonc
@@ -25,8 +37,9 @@ DeckPad ignores the change and keeps the last good version. Style fields and liv
 | `open_url` | `url`: `https://…`, `ms-settings:sound`, `spotify:`, `mailto:` |
 | `open_path` | `path`: file or folder; `%VARS%` expanded |
 | `launch` | `path` (exe, name on PATH, `.lnk`, App Paths name like `chrome`), `args` [list], `cwd` |
-| `media` | `op`: `play_pause`, `next`, `prev`, `stop` |
+| `media` | `op`: `play_pause`, `next`, `prev`, `stop`; `app`: only this media app (omit = any) |
 | `volume` | `op`: `up` or `down` (+ `step`); `set` (+ `value` 0–100); `mute`, `unmute`, `toggle_mute`; `mic_mute`, `mic_unmute`, `mic_toggle_mute` |
+| `audio_output` | `device`: id of the speakers or headphones that get the PC's sound (the phone's picker fills it in) |
 | `hotkey` | `keys`: e.g. `["ctrl","shift","esc"]`. Key names include letters, digits, f1–f24, ctrl/shift/alt/win, arrows, home/end, pgup/pgdn, `media_*`, `volume_*` |
 | `text` | `text` (up to 5000 characters), `enter`: true to press Enter afterwards |
 | `multi` | `steps`: [actions] (max 50, nesting up to 4 deep), `stopOnError` (default true) |

@@ -5,6 +5,7 @@ on a third-party wrapper whose API changes between versions.
 """
 from __future__ import annotations
 
+import winreg
 from ctypes import HRESULT, POINTER, c_float, c_void_p
 from ctypes.wintypes import BOOL, DWORD, LPCWSTR, LPWSTR, UINT
 
@@ -78,6 +79,60 @@ class IMMDeviceEnumerator(IUnknown):
 
 
 CLSID_MMDeviceEnumerator = GUID("{BCDE0395-E52F-467C-8E3D-C4579291692E}")
+
+
+class IPolicyConfig(IUnknown):
+    """Not documented by Microsoft, but the same since Windows 7, and what every sound switcher uses."""
+    _iid_ = GUID("{F8679F50-850A-41CF-9C72-430F290290C8}")
+    _methods_ = [COMMETHOD([], HRESULT, f"Unused{i}") for i in range(10)] + [
+        COMMETHOD([], HRESULT, "SetDefaultEndpoint", (["in"], LPCWSTR, "deviceId"), (["in"], DWORD, "role"))]
+
+
+CLSID_PolicyConfigClient = GUID("{870AF99C-171D-4F9E-AF0D-E63DF40C2BC9}")
+_RENDER_KEY = r"SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Render"
+_ID_PREFIX = "{0.0.0.00000000}."
+_KIND = "{a45c254e-df1c-4efd-8020-67d146a850e0},2"           # "Headphones"
+_HARDWARE = "{b3f8fa53-0004-438e-9003-51a46e139bfc},6"       # "Realtek(R) Audio"
+_ACTIVE = 1
+
+
+def outputs() -> list[dict]:
+    """[{id, name, default}] of the sound outputs that are plugged in and switched on."""
+    try:
+        enumerator = comtypes.CoCreateInstance(CLSID_MMDeviceEnumerator, IMMDeviceEnumerator, CLSCTX_ALL)
+        current = (enumerator.GetDefaultAudioEndpoint(E_RENDER, E_CONSOLE).GetId() or "").lower()
+    except comtypes.COMError:
+        current = ""
+    out = []
+    try:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, _RENDER_KEY) as root:
+            for i in range(winreg.QueryInfoKey(root)[0]):
+                guid = winreg.EnumKey(root, i)
+                try:
+                    with winreg.OpenKey(root, guid) as key, winreg.OpenKey(key, "Properties") as props:
+                        if winreg.QueryValueEx(key, "DeviceState")[0] != _ACTIVE:
+                            continue
+                        kind = winreg.QueryValueEx(props, _KIND)[0]
+                        try:
+                            hardware = winreg.QueryValueEx(props, _HARDWARE)[0]
+                        except OSError:
+                            hardware = ""
+                except OSError:
+                    continue
+                dev = _ID_PREFIX + guid.lower()
+                out.append({"id": dev, "name": f"{kind} ({hardware})" if hardware else kind, "default": dev == current})
+    except OSError:
+        return []
+    return sorted(out, key=lambda d: d["name"].casefold())
+
+
+def set_output(device: str) -> None:
+    """Makes it the default output, for calls too. ValueError = it isn't there now."""
+    if device.lower() not in {d["id"] for d in outputs()}:
+        raise ValueError("not connected")
+    policy = comtypes.CoCreateInstance(CLSID_PolicyConfigClient, IPolicyConfig, CLSCTX_ALL)
+    for role in range(3):
+        policy.SetDefaultEndpoint(device, role)
 
 
 def endpoint_volume(flow: int = E_RENDER) -> IAudioEndpointVolume:

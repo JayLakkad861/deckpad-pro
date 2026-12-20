@@ -1,10 +1,7 @@
 package dev.deckpad.ui.theme
 
 import android.os.Build
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -33,8 +30,28 @@ val LocalDeckColors = staticCompositionLocalOf { AmoledColors }
 /** Material You colours come from the wallpaper and need Android 12 (API 31) or newer. */
 fun dynamicColorAvailable(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
+/** The accent presets: name, colour on dark themes, colour on light ones. Both can be read as text. */
+enum class Accent(val key: String, val label: String, val dark: Color, val light: Color) {
+    BLUE("blue", "Signal blue", Color(0xFF6CB6FF), Color(0xFF0B5CAD)),
+    MINT("mint", "Mint", Color(0xFF4FD8B4), Color(0xFF00695A)),
+    VIOLET("violet", "Violet", Color(0xFFB79CFF), Color(0xFF6240C4)),
+    CORAL("coral", "Coral", Color(0xFFFF9478), Color(0xFFAD3517)),
+    AMBER("amber", "Amber", Color(0xFFF5C04E), Color(0xFF7A5000)),
+}
+
+private fun accentColor(choice: String, light: Boolean, own: Color): Color {
+    val preset = Accent.entries.firstOrNull { it.key == choice } ?: return parseHexColor(choice, own)
+    return if (light) preset.light else preset.dark
+}
+
 @Composable
-fun resolveDeckColors(theme: ThemeSpec): DeckColors = when (theme.mode) {
+fun resolveDeckColors(theme: ThemeSpec): DeckColors {
+    val base = baseColors(theme)
+    return if (theme.accent.isEmpty()) base else base.copy(accent = accentColor(theme.accent, base.isLight, base.accent))
+}
+
+@Composable
+private fun baseColors(theme: ThemeSpec): DeckColors = when (theme.mode) {
     "dark" -> DarkColors
     "light" -> LightColors
     "custom" -> customColors(theme.custom)
@@ -55,28 +72,13 @@ fun customColors(c: ThemeColors) = DeckColors(
 )
 
 /** Black or white, whichever reads better on [c]. */
-fun contentColorFor(c: Color): Color = if (c.luminance() > 0.5f) Color(0xFF111111) else Color.White
+fun contentColorFor(c: Color): Color =
+    Color(0xFF111111).let { dark -> if (contrast(dark, c) >= contrast(Color.White, c)) dark else Color.White }
 
+/** The whole app in the deck's theme. Changing the theme takes effect at once. */
 @Composable
 fun DeckPadTheme(theme: ThemeSpec = ThemeSpec(), content: @Composable () -> Unit) {
-    val deck = resolveDeckColors(theme)
-    val onAccent = contentColorFor(deck.accent)
-    val scheme = if (deck.isLight) {
-        lightColorScheme(
-            primary = deck.accent, onPrimary = onAccent, secondary = deck.accent,
-            background = deck.background, surface = deck.tile, onSurface = deck.text, onBackground = deck.text,
-            error = Color(0xFFC62828),
-        )
-    } else {
-        darkColorScheme(
-            primary = deck.accent, onPrimary = onAccent, secondary = deck.accent,
-            background = deck.background, surface = Color(0xFF1C1C1E), onSurface = Color.White,
-            surfaceVariant = Color(0xFF2A2A2E), onBackground = Color.White, error = Color(0xFFFF5252),
-        )
-    }
-    CompositionLocalProvider(LocalDeckColors provides deck) {
-        MaterialTheme(colorScheme = scheme, content = content)
-    }
+    CompositionLocalProvider(LocalDeckColors provides resolveDeckColors(theme)) { NewLook(content) }
 }
 
 fun parseHexColor(hex: String?, fallback: Color): Color {

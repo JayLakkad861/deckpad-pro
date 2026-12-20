@@ -42,7 +42,7 @@ class IconCache(dir: File) {
     }
 
     companion object {
-        private val NAME = Regex("^[0-9a-f]{20}\\.png$")
+        private val NAME = Regex("^[0-9a-f]{20}\\.(png|jpg)$")
         fun isValidName(name: String) = NAME.matches(name)
 
         /** "img:abc...png" -> "abc...png", or null when the icon is not an image. */

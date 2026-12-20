@@ -1,6 +1,7 @@
 package dev.deckpad
 
 import android.app.Application
+import dev.deckpad.data.library.LibraryRepository
 import dev.deckpad.data.net.DeckConnection
 import dev.deckpad.data.net.PairingClient
 import dev.deckpad.data.store.ConfigCache
@@ -17,6 +18,7 @@ class AppContainer(app: Application) {
     val cache = ConfigCache(app.filesDir)
     val icons = IconCache(app.filesDir)
     val connection = DeckConnection(scope, cache, icons)
+    val library = LibraryRepository(scope, app.filesDir, app.cacheDir, connection)
     val pairing = PairingClient()
 }
 

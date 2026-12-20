@@ -1,90 +1,96 @@
 package dev.deckpad.ui.editor
 
-import android.view.HapticFeedbackConstants
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.calculateZoom
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.LibraryAdd
+import androidx.compose.material.icons.filled.OpenWith
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
-import dev.deckpad.ui.deck.LocalVitals
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.positionChanged
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.compose.ui.zIndex
 import dev.deckpad.data.model.DeckSettings
 import dev.deckpad.data.model.Page
 import dev.deckpad.data.model.Tile
-import dev.deckpad.ui.deck.GridGeometry
-import dev.deckpad.ui.deck.TileFace
-import dev.deckpad.ui.theme.LocalDeckColors
-import kotlinx.coroutines.launch
-import kotlin.math.roundToInt
+import dev.deckpad.ui.components.screenInsets
+import dev.deckpad.ui.components.SelectChip
+import dev.deckpad.ui.deck.DeckBackground
+import dev.deckpad.ui.deck.LocalVitals
+import dev.deckpad.ui.deck.inkOn
+import dev.deckpad.ui.picker.AppPicker
+import dev.deckpad.ui.picker.Notice
+import dev.deckpad.ui.settings.LayoutPanel
+import dev.deckpad.ui.settings.StyleEdits
+import dev.deckpad.ui.settings.ThemePanel
+import dev.deckpad.ui.theme.Deck
+import dev.deckpad.ui.theme.Motion
+import dev.deckpad.ui.theme.Radius
+import dev.deckpad.ui.theme.Space
 
-/**
- * Layout editor. Tap a tile to edit it, tap + to add one, long-press and drag to move (drop
- * on another tile to swap), pinch to change the grid. Nothing is sent until Save.
- */
+/** The layout editor: bar above, deck in the middle, pages or the selected tile's buttons below. Nothing is sent until Save. */
 @Composable
 fun EditorScreen(vm: EditorViewModel, connected: Boolean) {
     val s = vm.state ?: return
@@ -92,131 +98,111 @@ fun EditorScreen(vm: EditorViewModel, connected: Boolean) {
     val pages = profile.pages
     val page = pages.getOrNull(s.pageIndex) ?: return
     val deck = s.draft.deck
-    val colors = LocalDeckColors.current
-    val snackbar = remember { SnackbarHostState() }
-    val scope = rememberCoroutineScope()
-    var showStyle by remember { mutableStateOf(false) }
-    var showPage by remember { mutableStateOf(false) }
-    var showProfiles by remember { mutableStateOf(false) }
+    val c = Deck.colors
+    var showStyle by rememberSaveable { mutableStateOf(false) }
+    var showPage by rememberSaveable { mutableStateOf(false) }
+    var addApps by rememberSaveable { mutableStateOf(false) }
     var confirmDiscard by remember { mutableStateOf(false) }
+    val tile = page.tiles.firstOrNull { it.id == s.selected }
+    val edited = page.tiles.firstOrNull { it.id == s.editing }
+    val moved = page.tiles.firstOrNull { it.id == s.moving }
 
-    LaunchedEffect(Unit) { vm.messages.collect { snackbar.showSnackbar(it) } }
-    // Live data while editing: previews of vitals tiles, and the list of metrics the PC offers.
+    // Live data while editing: previews of vitals tiles, and the list of values the PC offers.
     val vitals = LocalVitals.current
     DisposableEffect(vitals) {
         vitals?.want("editor", true)
         onDispose { vitals?.want("editor", false) }
     }
-    BackHandler { if (s.dirty) confirmDiscard = true else vm.exit() }
-
-    Box(Modifier.fillMaxSize().background(colors.background).windowInsetsPadding(WindowInsets.safeDrawing)) {
-        Column(Modifier.fillMaxSize()) {
-            // ---- toolbar ----
-            Row(
-                Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconButton(onClick = { if (s.dirty) confirmDiscard = true else vm.exit() }) {
-                    Icon(Icons.Filled.Close, "Cancel editing", tint = colors.text)
-                }
-                // The edited profile; tap to switch, add, rename or set the apps that bring it up.
-                Row(
-                    Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).clickable { showProfiles = true }
-                        .padding(horizontal = 6.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(profile.name.ifEmpty { profile.id }, color = colors.text, fontSize = 16.sp,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                    Icon(Icons.Filled.ArrowDropDown, "Profiles", tint = colors.text)
-                }
-                IconButton(onClick = vm::undo, enabled = s.canUndo) {
-                    Icon(Icons.AutoMirrored.Filled.Undo, "Undo", tint = colors.text.copy(alpha = if (s.canUndo) 1f else 0.3f))
-                }
-                IconButton(onClick = vm::redo, enabled = s.canRedo) {
-                    Icon(Icons.AutoMirrored.Filled.Redo, "Redo", tint = colors.text.copy(alpha = if (s.canRedo) 1f else 0.3f))
-                }
-                IconButton(onClick = vm::paste, enabled = s.hasClipboard) {
-                    Icon(Icons.Filled.ContentPaste, "Paste tile", tint = colors.text.copy(alpha = if (s.hasClipboard) 1f else 0.3f))
-                }
-                IconButton(onClick = { showPage = true }) { Icon(Icons.Filled.Tune, "Page settings", tint = colors.text) }
-                IconButton(onClick = { showStyle = true }) { Icon(Icons.Filled.Palette, "Deck style", tint = colors.text) }
-                Button(onClick = { vm.save() }, enabled = !s.saving && connected) {
-                    if (s.saving) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                    else Text(if (s.dirty) "Save" else "Done")
-                }
-            }
-            if (!connected) {
-                Text("Not connected to the PC: you can keep editing, and Save once it reconnects.",
-                    color = Color(0xFFFFB74D), fontSize = 12.sp, modifier = Modifier.padding(horizontal = 12.dp))
-            }
-
-            // ---- grid ----
-            key(s.pageIndex) {
-                EditorGrid(
-                    page = page,
-                    deck = deck,
-                    selected = s.selected,
-                    onTapTile = { vm.select(it) },
-                    onTapEmpty = vm::addTileAt,
-                    onDrop = vm::move,
-                    onPinch = vm::pinch,
-                    modifier = Modifier.weight(1f).fillMaxWidth().padding(deck.pagePadding.dp),
-                )
-            }
-
-            // ---- page tabs ----
-            Row(
-                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                pages.forEachIndexed { i, p ->
-                    FilterChip(
-                        selected = i == s.pageIndex,
-                        onClick = { if (i == s.pageIndex) showPage = true else vm.setPage(i) },
-                        label = {
-                            Text((if (p.folder) "📁 " else "") + "${p.name.ifEmpty { "Page ${i + 1}" }}  ${p.cols}×${p.rows}")
-                        },
-                    )
-                }
-                TextButton(onClick = vm::addPage) { Text("+ Page") }
-                TextButton(onClick = { vm.addVitalsPage(vitals?.meta?.value?.keys.orEmpty()) }) { Text("+ Vitals page") }
-            }
-            Text(
-                "Tap a tile to edit · tap + to add · long-press and drag to move or swap · pinch to resize the grid",
-                color = colors.text.copy(alpha = 0.55f), fontSize = 11.sp,
-                modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 6.dp),
-            )
+    fun leave() {
+        if (s.dirty) confirmDiscard = true else vm.exit()
+    }
+    BackHandler {
+        when {
+            moved != null -> vm.pickUp(null)
+            showStyle -> showStyle = false
+            tile != null -> vm.select(null)
+            else -> leave()
         }
-        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(12.dp))
     }
 
-    val selectedTile = s.selected?.let { id -> page.tiles.firstOrNull { it.id == id } }
-    if (selectedTile != null) TileInspector(vm, page, selectedTile, deck, s.uploading)
-    if (showStyle) StyleSheet(vm, deck, onDismiss = { showStyle = false }) { msg -> scope.launch { snackbar.showSnackbar(msg) } }
-    if (showPage) PageDialog(vm, page, s.pageIndex, pages.size, onDismiss = { showPage = false })
-    if (showProfiles) ProfileDialog(vm, s, onDismiss = { showProfiles = false })
+    Box(Modifier.fillMaxSize().background(c.bg)) {
+        Column(Modifier.fillMaxSize().windowInsetsPadding(screenInsets)) {
+            EditorBar(vm, s, profile.name.ifEmpty { profile.id }, connected, showStyle, ::leave, { showStyle = !showStyle }, { showPage = true })
+            if (!connected) {
+                Notice("Not connected to the PC. You can go on, and save once it is back.", Modifier.padding(horizontal = Space.sm).padding(bottom = Space.xs))
+            }
+            Row(Modifier.weight(1f).fillMaxWidth()) {
+                Box(Modifier.weight(1f).fillMaxHeight()) {
+                    DeckBackground(deck.backdrop, Modifier.clip(Radius.medium))
+                    key(s.pageIndex) {
+                        EditorGrid(
+                            page = page, deck = deck, ink = inkOn(deck), selected = s.selected ?: s.moving,
+                            events = GridEvents(
+                                tapTile = { id ->
+                                    when {
+                                        s.moving != null && s.moving != id -> page.tiles.first { it.id == id }.let { vm.moveTo(it.row, it.col) }
+                                        s.moving != null -> vm.pickUp(null)
+                                        s.selected == id -> vm.edit(id)
+                                        else -> vm.select(id)
+                                    }
+                                },
+                                tapEmpty = { r, col -> if (s.moving != null) vm.moveTo(r, col) else vm.addTileAt(r, col) },
+                                drop = vm::move, resize = vm::resize, pinch = vm::pinch,
+                            ),
+                            modifier = Modifier.fillMaxSize().padding(deck.pagePadding.coerceAtLeast(8).dp),
+                        )
+                    }
+                }
+                if (showStyle) StyleSide(vm, deck, page) { showStyle = false }
+            }
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = Space.sm, vertical = Space.xs),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.sm),
+            ) {
+                when {
+                    moved != null -> {
+                        Text("Tap the place for \"${moved.label.ifEmpty { "this tile" }}\"", Modifier.weight(1f).padding(start = Space.sm)
+                            .semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodyLarge, color = c.text)
+                        TextButton(onClick = { vm.pickUp(null) }) { Text("Cancel") }
+                    }
+                    tile != null -> TileBar(vm, tile)
+                    else -> {
+                        PageTabs(vm, pages, s.pageIndex, { showPage = true }, vitals?.meta?.value?.keys.orEmpty())
+                        AddButton(vm, s.hasClipboard) { addApps = true }
+                    }
+                }
+            }
+        }
+        // The sheet keeps its tile while it slides out.
+        var last by remember { mutableStateOf<Tile?>(null) }
+        if (edited != null) last = edited
+        AnimatedVisibility(
+            edited != null, enter = slideInHorizontally(Motion.sheetIn()) { it }, exit = slideOutHorizontally(Motion.sheetOut()) { it },
+        ) { last?.let { key(it.id) { TileSheet(vm, page, it, deck, s.uploading, connected) } } }
+    }
 
+    if (showPage) PageDialog(vm, page, s.pageIndex, pages.size, onDismiss = { showPage = false })
+    if (addApps) {
+        AppPicker(many = true, several = true, onManual = null, onPick = { addApps = false; vm.usePicked(null, it) }, onDismiss = { addApps = false })
+    }
+    s.tooMany?.let { TooMany(vm, it) }
     if (confirmDiscard) {
         AlertDialog(
-            onDismissRequest = { confirmDiscard = false },
-            title = { Text("Discard changes?") },
-            text = { Text("Your edits have not been saved to the PC.") },
+            onDismissRequest = { confirmDiscard = false }, title = { Text("Leave without saving?") },
+            text = { Text("Your changes have not been saved to the PC.") },
             confirmButton = {
                 TextButton(onClick = {
                     confirmDiscard = false
                     vm.exit()
-                }) { Text("Discard", color = MaterialTheme.colorScheme.error) }
+                }) { Text("Discard changes", color = c.error) }
             },
             dismissButton = { TextButton(onClick = { confirmDiscard = false }) { Text("Keep editing") } },
         )
     }
-
     s.conflict?.let { msg ->
         AlertDialog(
-            onDismissRequest = vm::dismissConflict,
-            title = { Text("The deck changed on the PC") },
-            text = { Text("$msg.\n\nSomeone edited config.json or saved from another phone while you were editing.") },
+            onDismissRequest = vm::dismissConflict, title = { Text("The deck changed on the PC") },
+            text = { Text("$msg.\n\nIt was changed on the PC or from another phone while you were editing.") },
             confirmButton = { TextButton(onClick = { vm.save(force = true) }) { Text("Overwrite with mine") } },
             dismissButton = {
                 Row {
@@ -229,132 +215,140 @@ fun EditorScreen(vm: EditorViewModel, connected: Boolean) {
 }
 
 @Composable
-private fun EditorGrid(
-    page: Page,
-    deck: DeckSettings,
-    selected: String?,
-    onTapTile: (String) -> Unit,
-    onTapEmpty: (Int, Int) -> Unit,
-    onDrop: (String, Int, Int) -> Unit,
-    onPinch: (Int) -> Unit,
-    modifier: Modifier = Modifier,
+private fun EditorBar(
+    vm: EditorViewModel, s: EditorState, profile: String, connected: Boolean, styleOpen: Boolean, onLeave: () -> Unit, onStyle: () -> Unit, onPage: () -> Unit,
 ) {
-    val colors = LocalDeckColors.current
-    val density = LocalDensity.current
-    val currentPinch by rememberUpdatedState(onPinch)
-
-    BoxWithConstraints(
-        modifier.pointerInput(Unit) {
-            // Two-finger pinch: zoom in = fewer, bigger cells; zoom out = more cells.
-            // Single-finger input is left alone for the tiles' tap and drag handling.
-            awaitEachGesture {
-                awaitFirstDown(requireUnconsumed = false)
-                var zoom = 1f
-                do {
-                    val event = awaitPointerEvent()
-                    if (event.changes.count { it.pressed } >= 2) {
-                        zoom *= event.calculateZoom()
-                        if (zoom > 1.35f) {
-                            currentPinch(-1)
-                            zoom = 1f
-                        } else if (zoom < 0.74f) {
-                            currentPinch(1)
-                            zoom = 1f
-                        }
-                        event.changes.forEach { if (it.positionChanged()) it.consume() }
-                    }
-                } while (event.changes.any { it.pressed })
+    val c = Deck.colors
+    var open by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = Space.xs), verticalAlignment = Alignment.CenterVertically) {
+        IconButton(onClick = onLeave) { Icon(Icons.Filled.Close, "Leave the editor", tint = c.text) }
+        Box(Modifier.weight(1f)) {
+            Row(
+                Modifier.clip(Radius.medium).clickable(enabled = s.draft.profiles.size > 1, onClickLabel = "Edit another profile", role = Role.DropdownList) { open = true }
+                    .heightIn(min = 48.dp).padding(horizontal = Space.sm),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(profile, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleMedium, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (s.draft.profiles.size > 1) Icon(Icons.Filled.ArrowDropDown, null, tint = c.text)
             }
-        },
+            DropdownMenu(open, onDismissRequest = { open = false }) {
+                s.draft.profiles.forEach { p ->
+                    DropdownMenuItem(
+                        text = { Text(p.name.ifEmpty { p.id }) },
+                        trailingIcon = if (p.id == s.draft.activeProfile) ({ Icon(Icons.Filled.Check, "Edited now") }) else null,
+                        onClick = {
+                            open = false
+                            vm.switchProfile(p.id)
+                        },
+                    )
+                }
+            }
+        }
+        IconButton(onClick = vm::undo, enabled = s.canUndo) { Icon(Icons.AutoMirrored.Filled.Undo, "Undo") }
+        IconButton(onClick = vm::redo, enabled = s.canRedo) { Icon(Icons.AutoMirrored.Filled.Redo, "Redo") }
+        BarButton(Icons.Filled.Palette, "Style", if (styleOpen) c.accent else c.text, onStyle)
+        BarButton(Icons.Filled.Tune, "Page", c.text, onPage)
+        Button(onClick = { vm.save() }, Modifier.padding(horizontal = Space.sm).height(48.dp), enabled = !s.saving && (connected || !s.dirty)) {
+            if (s.saving) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Text(if (s.dirty) "Save" else "Done")
+        }
+    }
+}
+
+@Composable
+private fun BarButton(icon: ImageVector, text: String, tint: Color, onClick: () -> Unit) {
+    TextButton(onClick, Modifier.heightIn(min = 48.dp)) {
+        Icon(icon, null, Modifier.size(20.dp), tint = tint)
+        Text(text, Modifier.padding(start = 6.dp), color = tint, maxLines = 1)
+    }
+}
+
+/** What can be done with the selected tile. */
+@Composable
+private fun RowScope.TileBar(vm: EditorViewModel, tile: Tile) {
+    val c = Deck.colors
+    Text(tile.label.ifEmpty { "Tile" }, Modifier.weight(1f).padding(start = Space.sm), style = MaterialTheme.typography.bodyLarge, color = c.text, maxLines = 1,
+        overflow = TextOverflow.Ellipsis)
+    BarButton(Icons.Filled.Edit, "Edit", c.accent) { vm.edit(tile.id) }
+    BarButton(Icons.Filled.LibraryAdd, "Duplicate", c.text) { vm.duplicate(tile.id) }
+    BarButton(Icons.Filled.ContentCopy, "Copy", c.text) { vm.copy(tile.id) }
+    BarButton(Icons.Filled.OpenWith, "Move", c.text) { vm.pickUp(tile.id) }
+    BarButton(Icons.Filled.Delete, "Delete", c.error) { vm.delete(tile.id) }
+}
+
+@Composable
+private fun RowScope.PageTabs(vm: EditorViewModel, pages: List<Page>, current: Int, onPage: () -> Unit, metrics: Set<String>) {
+    Row(
+        Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(Space.sm),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        val g = with(density) {
-            GridGeometry.of(maxWidth.toPx(), maxHeight.toPx(), page.rows, page.cols, deck.tileSpacing.dp.toPx(), deck.tileAspect)
+        pages.forEachIndexed { i, p ->
+            SelectChip(p.name.ifEmpty { "Page ${i + 1}" }, i == current, icon = if (p.folder) Icons.Filled.Folder else null) {
+                if (i == current) onPage() else vm.setPage(i)
+            }
         }
-        val shape = RoundedCornerShape(deck.tileRadius.dp)
-        fun Float.dp() = with(density) { this@dp.toDp() }
+        BarButton(Icons.Filled.Add, "Page", Deck.colors.text, vm::addPage)
+        BarButton(Icons.Filled.Speed, "PC values page", Deck.colors.text) { vm.addVitalsPage(metrics) }
+    }
+}
 
-        // Empty cells with a "+".
-        for (r in 0 until page.rows) for (c in 0 until page.cols) {
-            val covered = page.tiles.any { r in it.row until it.row + it.rowSpan && c in it.col until it.col + it.colSpan }
-            if (covered) continue
-            Box(
-                Modifier
-                    .offset { IntOffset(g.x(c).roundToInt(), g.y(r).roundToInt()) }
-                    .size(g.cellW.dp(), g.cellH.dp())
-                    .clip(shape)
-                    .border(1.dp, colors.text.copy(alpha = 0.25f), shape)
-                    .clickable { onTapEmpty(r, c) },
-                contentAlignment = Alignment.Center,
-            ) { Text("+", color = colors.text.copy(alpha = 0.4f), fontSize = 22.sp) }
+@Composable
+private fun AddButton(vm: EditorViewModel, canPaste: Boolean, onApps: () -> Unit) {
+    val c = Deck.colors
+    var open by remember { mutableStateOf(false) }
+    Box {
+        Box(
+            Modifier.size(width = 72.dp, height = 48.dp).clip(Radius.card).background(c.accent)
+                .clickable(onClickLabel = "Add a tile", role = Role.Button) { open = true },
+            contentAlignment = Alignment.Center,
+        ) { Icon(Icons.Filled.Add, "Add", tint = c.onAccent) }
+        DropdownMenu(open, onDismissRequest = { open = false }) {
+            @Composable
+            fun item(icon: ImageVector, text: String, enabled: Boolean = true, run: () -> Unit) = DropdownMenuItem(
+                text = { Text(text) }, leadingIcon = { Icon(icon, null) }, enabled = enabled, onClick = {
+                    open = false
+                    run()
+                },
+            )
+            item(Icons.Filled.Apps, "Apps from the PC…", run = onApps)
+            item(Icons.Filled.Add, "New tile", run = vm::addTile)
+            item(Icons.Filled.ContentPaste, "Paste", canPaste, vm::paste)
         }
+    }
+}
 
-        page.tiles.forEach { tile ->
-            key(tile.id) {
-                DraggableTile(tile, deck, g, selected == tile.id, onTapTile, onDrop)
+/** The look of the whole deck, next to the deck itself, so every change is seen at once. */
+@Composable
+private fun StyleSide(vm: EditorViewModel, deck: DeckSettings, page: Page, onClose: () -> Unit) {
+    val c = Deck.colors
+    var layout by rememberSaveable { mutableStateOf(false) }
+    val edits = remember(vm) { StyleEdits(vm::updateDeck, vm::setGrid, vm::uploadBackground, vm::say) }
+    Column(Modifier.padding(start = Space.sm).width(336.dp).fillMaxHeight().clip(Radius.card).background(c.surface1).semantics { paneTitle = "Style" }) {
+        Row(Modifier.fillMaxWidth().padding(start = Space.md, top = Space.xs, end = Space.xs), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f)) { ChoiceChips(listOf(false to "Theme", true to "Layout"), layout) { layout = it } }
+            IconButton(onClick = onClose) { Icon(Icons.Filled.Close, "Close style", tint = c.text) }
+        }
+        key(layout) {
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = Space.lg).padding(bottom = Space.lg)) {
+                if (layout) LayoutPanel(deck, page, edits) else ThemePanel(deck, edits)
             }
         }
     }
 }
 
 @Composable
-private fun DraggableTile(
-    tile: Tile,
-    deck: DeckSettings,
-    g: GridGeometry,
-    isSelected: Boolean,
-    onTap: (String) -> Unit,
-    onDrop: (String, Int, Int) -> Unit,
-) {
-    val density = LocalDensity.current
-    val view = LocalView.current
-    var drag by remember { mutableStateOf(Offset.Zero) }
-    var dragging by remember { mutableStateOf(false) }
-    val currentTile by rememberUpdatedState(tile)
-    val currentG by rememberUpdatedState(g)
-    val currentDrop by rememberUpdatedState(onDrop)
-    val x = g.x(tile.col)
-    val y = g.y(tile.row)
-    val w = with(density) { g.w(tile.colSpan).toDp() }
-    val h = with(density) { g.h(tile.rowSpan).toDp() }
-
-    Box(
-        Modifier
-            .offset { IntOffset((x + drag.x).roundToInt(), (y + drag.y).roundToInt()) }
-            .size(w, h)
-            .zIndex(if (dragging) 2f else if (isSelected) 1f else 0f)
-            .graphicsLayer {
-                val s = if (dragging) 1.06f else 1f
-                scaleX = s
-                scaleY = s
-                alpha = if (dragging) 0.85f else 1f
+private fun TooMany(vm: EditorViewModel, t: AddApps) {
+    AlertDialog(
+        onDismissRequest = vm::cancelTooMany, title = { Text("Not enough free cells") },
+        text = {
+            Text(if (t.room == 0) "This page is full. ${if (t.apps.size == 1) "The new tile" else "The ${t.apps.size} new tiles"} can go on a new page."
+            else "${t.room} of the ${t.apps.size} tiles fit on this page. The rest can go on a new page.")
+        },
+        confirmButton = { Button(onClick = { vm.answerTooMany(newPage = true) }) { Text("Add a page") } },
+        dismissButton = {
+            Row {
+                if (t.room > 0) TextButton(onClick = { vm.answerTooMany(newPage = false) }) { Text("Only add ${t.room}") }
+                TextButton(onClick = vm::cancelTooMany) { Text("Cancel") }
             }
-            .pointerInput(tile.id) {
-                detectDragGesturesAfterLongPress(
-                    onDragStart = {
-                        dragging = true
-                        view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                    },
-                    onDragEnd = {
-                        val t = currentTile
-                        val geo = currentG
-                        // Drop target = the cell under the centre of the tile's top-left cell.
-                        val (row, col) = geo.cellAt(geo.x(t.col) + drag.x + geo.cellW / 2, geo.y(t.row) + drag.y + geo.cellH / 2)
-                        drag = Offset.Zero
-                        dragging = false
-                        currentDrop(t.id, row, col)
-                    },
-                    onDragCancel = {
-                        drag = Offset.Zero
-                        dragging = false
-                    },
-                    onDrag = { change, amount ->
-                        change.consume()
-                        drag += amount
-                    },
-                )
-            }
-            .pointerInput(tile.id) { detectTapGestures(onTap = { onTap(tile.id) }) },
-    ) {
-        TileFace(tile, deck, outline = if (isSelected) LocalDeckColors.current.accent else null)
-    }
+        },
+    )
 }

@@ -56,12 +56,16 @@ def vitals_tiles(prefix: str = "v_") -> list[dict]:
     ]
 
 
-THEME_MODES =("dark", "amoled", "light", "dynamic", "custom")
+THEME_MODES = ("dark", "amoled", "light", "dynamic", "custom")
+TILE_STYLES = ("flat", "glass", "neumorphic", "outlined")
+BACKDROPS = ("theme", "solid", "gradient", "image", "animated")
+CARD_TYPES = ("ring", "gauge", "line", "bar", "value")
 
 
 def default_theme() -> dict:
     return {
         "mode": "amoled",
+        "accent": "",            # "" = the theme's own; blue, mint, violet, coral, amber, or "#RRGGBB"
         # Used when mode == "custom". Edit with the theme editor on the phone.
         "custom": {"background": "#0B1020", "tile": "#1C2541", "text": "#FFFFFF", "accent": "#5BC0BE"},
     }
@@ -81,6 +85,12 @@ def default_deck() -> dict:
         "labelScale": 0.13,      # label size as a fraction of the tile's short side
         "tileAspect": 0.0,       # 0 = tiles stretch to fill; e.g. 1.0 = square tiles
         "showLabels": True,
+        "tileStyle": "flat",     # flat | glass | neumorphic | outlined
+        "glow": False,           # a soft light around tiles that are switched on
+        "ripple": False,         # a wave from the finger while pressing
+        # Behind the tiles. type: theme | solid | gradient | image | animated. "dim" darkens a picture (0..0.9).
+        "backdrop": {"type": "theme", "color": "", "color2": "", "image": "", "dim": 0.35},
+        "dashboard": [],         # cards on the phone's Dashboard, in order; [] = chosen automatically
         "theme": default_theme(),
     }
 
@@ -149,6 +159,10 @@ def default_config() -> dict:
             "adb_reverse": True,
             "adb_path": "",
             "phone_edit": True,      # paired phones may change the deck (and so what its buttons run)
+            # Folders a phone may look through when picking a file. Names only are sent, never contents.
+            # "desktop", "documents", "downloads" and "program_files" are found wherever Windows keeps them.
+            "browse_folders": ["desktop", "documents", "downloads", "program_files"],
+            "app_folders": [],       # extra folders with portable programs for the app list
             "update_check": False,   # look for a new version once a day (only in builds that have an update source)
             # Live vitals: how often to measure while a phone shows a vitals tile (250-10000 ms),
             # and where LibreHardwareMonitor's web server is (for CPU temperature; "" = off).

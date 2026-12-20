@@ -1,5 +1,7 @@
 package dev.deckpad.ui.deck
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -37,7 +39,9 @@ import dev.deckpad.data.model.WidgetSpec
 import dev.deckpad.data.vitals.VitalsFormat
 import dev.deckpad.data.vitals.VitalsFrame
 import dev.deckpad.data.vitals.VitalsStore
+import dev.deckpad.domain.DashboardCards
 import dev.deckpad.ui.theme.LocalDeckColors
+import dev.deckpad.ui.theme.Motion
 import dev.deckpad.ui.theme.parseHexColor
 import kotlinx.coroutines.flow.MutableStateFlow
 
@@ -71,8 +75,9 @@ fun VitalWidget(tile: Tile, spec: WidgetSpec, fg: Color, side: Dp, labelSize: Te
         else -> normal
     }
     val text = value?.let { VitalsFormat.format(it, unit, spec.metric) } ?: "—"
-    val label = if (showLabel) tile.label.ifEmpty { meta?.label ?: spec.metric } else ""
-    val fraction = if (value == null) 0f else (value / max).coerceIn(0f, 1f)
+    val label = if (showLabel) tile.label.ifEmpty { meta?.label ?: DashboardCards.name(spec.metric) } else ""
+    // Read only while drawing, so a moving needle doesn't compose or lay out anything.
+    val part = animateFloatAsState(if (value == null || value.isNaN()) 0f else (value / max).coerceIn(0f, 1f), tween(Motion.VALUE), label = "part")
     val density = LocalDensity.current
     val big = with(density) { (side * 0.22f).toSp() }
     val track = fg.copy(alpha = 0.15f)
@@ -93,6 +98,7 @@ fun VitalWidget(tile: Tile, spec: WidgetSpec, fg: Color, side: Dp, labelSize: Te
             Canvas(Modifier.fillMaxWidth().height(side * 0.14f)) {
                 val r = CornerRadius(size.height / 2, size.height / 2)
                 drawRoundRect(track, cornerRadius = r)
+                val fraction = part.value
                 if (fraction > 0f) {
                     drawRoundRect(color, size = Size(maxOf(size.width * fraction, size.height), size.height), cornerRadius = r)
                 }
@@ -160,6 +166,7 @@ fun VitalWidget(tile: Tile, spec: WidgetSpec, fg: Color, side: Dp, labelSize: Te
                 val topLeft = Offset((size.width - d) / 2, (size.height - d) / 2)
                 val arc = Size(d, d)
                 drawArc(track, 135f, 270f, false, topLeft, arc, style = Stroke(stroke, cap = StrokeCap.Round))
+                val fraction = part.value
                 if (fraction > 0f) {
                     drawArc(color, 135f, 270f * fraction, false, topLeft, arc, style = Stroke(stroke, cap = StrokeCap.Round))
                 }

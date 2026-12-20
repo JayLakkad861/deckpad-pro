@@ -15,6 +15,11 @@ DeckPad runs programs on your PC when a paired phone asks for it, so pairing is 
 ## What to know
 - **A paired phone can do what its buttons do, and can change the buttons**, which includes adding scripts. Unpair a lost phone, and switch off
   Settings → *Phones may edit the deck* if other people use the phone. The phone's editing PIN stops curious hands; it is not a barrier against an attacker.
+- **A paired phone can see the names of your apps, your browser bookmarks, and the names of files** in the folders listed under
+  `browse_folders` (Desktop, Documents, Downloads and Program Files unless you change it). Browsing never sends what is in the files.
+- **A paired phone can see the titles of open windows and of what is playing, and can ask for one key press on the PC** to record a
+  shortcut. The recording ends with the first shortcut or after 10 seconds.
+  Switching off *Phones may edit the deck* stops this too.
 - **Plugins are programs** with the same rights as you. Read one before you switch it on.
 - **Backups from others** can contain scripts. DeckPad warns you when one does.
 - **Other programs running under your Windows account** can read DeckPad's files, including its TLS key, and can ask Windows to decrypt the plugin

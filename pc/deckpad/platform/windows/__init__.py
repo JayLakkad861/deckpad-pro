@@ -5,11 +5,12 @@ import logging
 import os
 import shutil
 import subprocess
+import threading
 
 import comtypes
 
 from ..base import Platform, PlatformError
-from . import audio, keys, winops
+from . import appscan, audio, keyrec, keys, mediaapps, shellicons, winops
 
 log = logging.getLogger(__name__)
 
@@ -50,7 +51,10 @@ class WindowsPlatform(Platform):
         except OSError as e:
             raise PlatformError(f"Could not start '{path}': {e.strerror or e}") from e
 
-    def media(self, op: str) -> None:
+    def media(self, op: str, app: str | None = None) -> None:
+        if app:
+            mediaapps.media_op(op, app)
+            return
         vk = _MEDIA_VK.get(op)
         if vk is None:
             raise PlatformError(f"Unknown media op '{op}'")
@@ -114,6 +118,43 @@ class WindowsPlatform(Platform):
 
     def wait_for_modifiers(self) -> None:
         keys.wait_for_modifiers()
+
+    def scan_apps(self, folders: list[str]) -> list[dict]:
+        return appscan.scan(folders)
+
+    def shell_icon(self, target: str):
+        return shellicons.shell_icon(target)
+
+    def program_name(self, path: str) -> str:
+        return appscan.version_text(path, "FileDescription") if path.lower().endswith(".exe") else ""
+
+    def known_folder(self, name: str) -> str | None:
+        return appscan.known_folder(name)
+
+    def link_target(self, path: str) -> str:
+        return appscan.read_link(path)[0]
+
+    def audio_outputs(self) -> list[dict]:
+        return audio.outputs()
+
+    def set_audio_output(self, device: str) -> None:
+        try:
+            audio.set_output(device)
+        except ValueError as e:
+            raise PlatformError("isn't connected") from e
+        except (comtypes.COMError, OSError) as e:
+            raise PlatformError(f"can't be chosen: {e}") from e
+
+    def media_apps(self) -> list[dict]:
+        return mediaapps.media_apps()
+
+    def open_windows(self) -> list[dict]:
+        for w in (windows := winops.open_windows()):
+            w["name"] = appscan.version_text(w["path"], "FileDescription") or w["app"][:-4]
+        return windows
+
+    def record_keys(self, cancel: threading.Event, timeout: float) -> list[str]:
+        return keyrec.record(cancel, timeout)
 
     def script_flags(self) -> int:
         return winops.CREATE_NO_WINDOW

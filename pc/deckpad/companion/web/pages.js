@@ -1,86 +1,16 @@
-// The Phones, Plugins, Log and Settings pages.
+// The Plugins, Logs and Settings pages.
 import { isDirty, reload as reloadDeck } from './deck.js';
-import { api, areaRow, button, confirmBox, dialog, download, fill, guarded, h, numberRow, pickFile, selectRow, switchRow, textRow, toast } from './ui.js';
+import { pickFile as pickOnPc } from './picker.js';
+import { CHOICES, choice, choose } from './themes.js';
+import { api, areaRow, button, chips, confirmBox, dialog, download, emptyState, fill, guarded, h, iconButton, numberRow, pickFile, searchBox, selectRow, skeleton, switchRow, textRow, toast } from './ui.js';
 
-const ago = (s) => {
-  const m = Math.round((Date.now() / 1000 - s) / 60);
-  return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 2880 ? `${Math.round(m / 60)} h ago` : new Date(s * 1000).toLocaleDateString();
-};
 const openOnPc = (what) => guarded(() => api('POST', 'open', { what }));
 const sheet = (title, ...kids) => h('div.sheet', {}, h('h1', {}, title), kids);
-
-// ---- phones -------------------------------------------------------------------------------
-export const phones = {
-  pairing: null,
-  open(main, app) {
-    this.status = h('p.status');
-    this.list = h('div');
-    this.box = h('div');
-    main.replaceChildren(sheet('Phones', this.status, this.list, this.box));
-    this.known = null;
-    this.update(app);
-  },
-  update(app) {
-    this.app = app;
-    this.status.textContent = `USB: ${app.usb === 'off' ? 'switched off in Settings' : app.usb}. ${app.settings.lan_enabled ? 'Wi-Fi: allowed.' : 'Wi-Fi: off.'}`;
-    const key = JSON.stringify(app.phones);
-    if (key !== this.known) {
-      if (this.known && this.pairing && app.pairing === 0) {
-        const old = JSON.parse(this.known).map((p) => p.id + p.created);
-        const fresh = app.phones.find((p) => !old.includes(p.id + p.created));
-        if (fresh) { toast(`Paired with ${fresh.name}.`); this.pairing = null; }
-      }
-      this.known = key;
-      fill(this.list, app.phones.length ? h('ul.cards', {}, app.phones.map((p) => h('li.card.line', {},
-        h(`span.dot${p.online ? '.on' : ''}`), h('div.grow', {}, h('b', {}, p.name), h('p.hint', {}, p.online ? 'Connected' : `Last connected ${ago(p.lastSeen)}`)),
-        button('Unpair', guarded(async () => {
-          if (!(await confirmBox(`Unpair ${p.name}?`, 'It can’t control this PC any more until you pair it again.', 'Unpair', true))) return;
-          await api('DELETE', `phones/${encodeURIComponent(p.id)}`);
-          toast(`${p.name} is unpaired.`);
-        }), 'danger')))) : h('p', {}, 'No phone is paired yet. Plug the phone in with USB debugging on, then pair it.'));
-    }
-    if (this.pairing && app.pairing === 0 && Date.now() > this.pairing.until - 1000) this.pairing = null;
-    this.drawPairing(app);
-  },
-  async pair() {
-    const r = await api('POST', 'pair');
-    this.pairing = { ...r, until: Date.now() + r.seconds * 1000 };
-    this.drawPairing(this.app);
-  },
-  async install() {
-    this.installing = true;
-    this.drawPairing(this.app);
-    try {
-      await api('POST', 'phone-app');
-      toast('DeckPad is installed on the phone.');
-    } finally {
-      this.installing = false;
-      this.drawPairing(this.app);
-    }
-  },
-  drawPairing(app) {
-    const p = this.pairing;
-    if (!p) {
-      fill(this.box, h('div.inline', {}, button('Pair a phone', guarded(() => this.pair()), 'primary', { 'data-k': 'pair' }),
-        app?.phoneApp && button('Install the app on the phone', guarded(() => this.install()), '', { 'data-k': 'install', disabled: !!this.installing })),
-      this.installing ? h('p.hint', { role: 'status' }, 'Installing… Keep the phone unlocked and allow it there if it asks.')
-        : app?.phoneApp && h('p.hint', {}, 'Installs or updates DeckPad on the phone that is plugged in. Pairing is kept.'));
-      return;
-    }
-    const left = h('p.hint', {}, `The code works for ${Math.max(0, Math.round((p.until - Date.now()) / 1000))} more seconds.`);
-    fill(this.box, h('div.card.pair', {},
-      h('img', { alt: 'Pairing QR code', src: `data:image/png;base64,${p.qr}` }),
-      h('div', {}, h('p', {}, 'In DeckPad on the phone, tap ', h('b', {}, 'Scan QR code'), '. Or enter this code by hand:'),
-        h('p.code', {}, p.code), h('p.hint', {}, `Address ${p.hosts.join(' or ')}, port ${p.port}`),
-        h('p.hint', {}, 'Fingerprint ', h('code', {}, p.fingerprint.match(/.{4}/g).join(' '))), left,
-        button('Stop pairing', guarded(async () => { await api('DELETE', 'pair'); this.pairing = null; this.drawPairing(this.app); }), '', { 'data-k': 'stop' }))));
-  },
-};
 
 // ---- plugins ------------------------------------------------------------------------------
 export const plugins = {
   async open(main) {
-    this.list = h('div');
+    this.list = h('div', {}, skeleton(3, 'Loading the plugins'));
     main.replaceChildren(sheet('Plugins',
       h('p.status', {}, 'Plugins add actions and live values. A plugin that is on shows up in the action list here and on the phone.'),
       h('div.inline', {}, button('New plugin', guarded(async () => {
@@ -112,7 +42,7 @@ export const plugins = {
     return h('li.card', {},
       h('div.line', {}, h('div.grow', {}, h('b', {}, p.name), ' ', h('span.tag', {}, p.bundled ? 'Built in' : `Yours: ${p.file.split(/[\\/]/).pop()}`),
         p.description && h('p', {}, p.description)), toggle),
-      p.error && h('p.error', { role: 'alert' }, p.error, ' The Log page has the details.'),
+      p.error && h('p.error', { role: 'alert' }, p.error, ' The Logs page has the details.'),
       p.loaded && p.actions.length > 0 && h('p.hint', {}, `Actions: ${p.actions.join(', ')}`),
       p.loaded && p.metrics.length > 0 && h('p.hint', {}, `Live values: ${p.metrics.join(', ')}`),
       p.loaded && p.settings.length > 0 && this.settings(p, put));
@@ -142,16 +72,12 @@ const RANK = { DEBUG: 0, INFO: 1, WARNING: 2, ERROR: 3, CRITICAL: 3 };
 export const logPage = {
   async open(main) {
     Object.assign(this, { pos: '', entries: [], min: this.min ?? 0, query: this.query ?? '' });
-    this.view = h('div.log', { tabindex: 0, 'aria-label': 'Log' });
-    main.replaceChildren(h('div.sheet.full', {}, h('h1', {}, 'Log'), h('div.inline', {},
-      h('input', { type: 'search', placeholder: 'Filter', 'aria-label': 'Filter the log', value: this.query, oninput: (e) => { this.query = e.target.value; this.draw(); } }),
-      (() => {
-        const s = h('select', { 'aria-label': 'Show', onchange: (e) => { this.min = Number(e.target.value); this.draw(); } },
-          h('option', { value: 0 }, 'Everything'), h('option', { value: 2 }, 'Warnings and errors'), h('option', { value: 3 }, 'Errors only'));
-        s.value = this.min;
-        return s;
-      })(),
-      button('Open the file', openOnPc('log'))), this.view));
+    this.view = h('div.log', { tabindex: 0, role: 'log', 'aria-live': 'off', 'aria-label': 'Log' }, skeleton(8, 'Loading the log'));
+    const bar = h('div');
+    const draw = () => bar.replaceChildren(chips([[0, 'Everything'], [2, 'Warnings and errors'], [3, 'Errors only']], this.min, (v) => { this.min = v; draw(); this.draw(); }, 'Show'));
+    draw();
+    main.replaceChildren(h('div.sheet.full', {}, h('h1', {}, 'Logs'), h('p.status', {}, 'What DeckPad did on this PC. Useful when a button doesn’t do what you expect.'),
+      h('div.inline', {}, searchBox('Search the log', this.query, (v) => { this.query = v; this.draw(); }), bar, h('span.grow'), button('Open the file', openOnPc('log'))), this.view));
     await this.tick();
   },
   update() { return this.tick(); },
@@ -170,7 +96,7 @@ export const logPage = {
         else if (text && this.entries.length) this.entries.at(-1).text += `\n${text}`;     // a traceback belongs to its line
       }
       this.entries = this.entries.slice(-3000);
-      if (r.text || r.restarted) this.draw();
+      if (r.text || r.restarted || this.view.querySelector('.skeleton')) this.draw();
     } finally { this.busy = false; }
   },
   draw() {
@@ -178,7 +104,7 @@ export const logPage = {
     const end = this.view.scrollHeight - this.view.scrollTop - this.view.clientHeight < 40;
     const rows = this.entries.filter((e) => (RANK[e.level] ?? 1) >= this.min && (!q || `${e.from} ${e.text}`.toLowerCase().includes(q)));
     this.view.replaceChildren(...(rows.length ? rows.map((e) => h(`div.${e.level.toLowerCase()}`, {}, h('time', { title: e.day }, e.time), h('span.from', {}, e.from), h('span.text', {}, e.text)))
-      : [h('p.hint', {}, 'Nothing matches.')]));
+      : [emptyState('terminal', this.entries.length ? 'Nothing matches' : 'The log is empty', this.entries.length ? 'Try another word, or show everything.' : 'New lines appear here by themselves.')]));
     if (end) this.view.scrollTop = this.view.scrollHeight;
   },
 };
@@ -198,7 +124,15 @@ export const settings = {
         app.autostart.supported && switchRow('Start with Windows', app.autostart.enabled, guarded(async (v) => {
           app.autostart.enabled = (await api('PUT', 'autostart', { enabled: v })).enabled;
           toast(v ? 'DeckPad starts when you sign in.' : 'DeckPad no longer starts by itself.');
-        }))),
+        })),
+        h('span.field-label', {}, 'Colours of this window'),
+        (() => {
+          const box = h('div');
+          const draw = () => fill(box, chips(CHOICES, choice(), (v) => { choose(v); draw(); }, 'Colours of this window'));
+          draw();
+          return box;
+        })(),
+        h('p.hint', {}, '“Same as the phone” follows the theme and accent of your deck. Change those in the layout editor under Style.')),
       app.update && h('section', {}, h('h2', {}, 'Updates'), this.updates(app, s, now)),
       h('section', {}, h('h2', {}, 'Connection'),
         switchRow('Connect over USB', s.adb_reverse, now('adb_reverse')),
@@ -218,6 +152,10 @@ export const settings = {
         numberRow('Measure every (milliseconds)', s.vitals_interval_ms, (v) => { form.vitals_interval_ms = v; }, { min: 250, max: 10000, hint: 'Only while a phone shows live values.' }),
         textRow('LibreHardwareMonitor address', s.lhm_url, (v) => { form.lhm_url = v.trim(); }, { hint: 'For CPU temperature. In LibreHardwareMonitor, switch on Options > Remote Web Server.' }),
         h('button.primary', { type: 'submit' }, 'Save'))),
+      h('section', {}, h('h2', {}, 'Folders'),
+        folderList('Extra places to look for apps', 'For portable programs that have no entry in the Start menu.', s.app_folders, (app_folders) => put({ app_folders }), 'None yet.'),
+        folderList('Folders the phone may browse', 'The file picker on the phone shows these folders and what is in them, nothing else. This window can open every folder.',
+          s.browse_folders, (browse_folders) => put({ browse_folders }), 'None. The phone can’t browse this PC.', KNOWN)),
       h('section', {}, h('h2', {}, 'Backup'),
         h('p.hint', {}, 'A backup holds all profiles, the style and your pictures, but no paired phones or plugin settings. Before you share one, check that no button contains something private, such as a key in a web request.'),
         h('div.inline', {}, button('Save a backup', guarded(async () => {
@@ -233,7 +171,7 @@ export const settings = {
       const a = u.available;
       fill(box, a ? h('div.card', {}, h('b', {}, `Version ${a.version} is available`), a.notes && h('p.notes', {}, a.notes),
         u.canInstall ? button('Install and restart', guarded(async () => {
-          if (isDirty() && !(await confirmBox('Install now?', 'You have unsaved changes on the Deck page. They will be lost.', 'Install', true))) return;
+          if (isDirty() && !(await confirmBox('Install now?', 'You have unsaved changes in the layout editor. They will be lost.', 'Install', true))) return;
           toast('Downloading. DeckPad restarts by itself when it is done.');
           await api('POST', 'update/install');
         }), 'primary') : h('p.hint', {}, `Download it from ${u.page}`))
@@ -246,6 +184,28 @@ export const settings = {
   update() {},
 };
 
+const KNOWN = [['desktop', 'Desktop'], ['documents', 'Documents'], ['downloads', 'Downloads'], ['program_files', 'Program Files'], ['program_files_x86', 'Program Files (x86)']];
+
+/** A list of folders with Remove and Add. known = names that stand for a Windows folder. */
+function folderList(title, hint, folders, save, none, known = []) {
+  const box = h('div.row');
+  let list = folders;
+  const draw = () => {
+    const change = guarded(async (next) => { await save(next); list = next; draw(); });
+    const rest = known.filter(([id]) => !list.includes(id));
+    fill(box, h('h3', {}, title), h('p.hint', {}, hint),
+      list.length ? list.map((f) => { const name = known.find(([id]) => id === f)?.[1] ?? f;
+        return h('div.chosen.slim', {}, h('span.grow.clip', { title: name }, name), iconButton('close', `Remove ${name}`, () => change(list.filter((x) => x !== f)))); })
+        : h('p', {}, none),
+      h('div.inline', {}, button('Add a folder…', guarded(async () => {
+        const path = await pickOnPc({ folder: true });
+        if (path && !list.includes(path)) await change([...list, path]);
+      })), rest.map(([id, name]) => button(`+ ${name}`, () => change([...list, id]), 'quiet'))));
+  };
+  draw();
+  return box;
+}
+
 async function restore() {
   const file = await pickFile('.zip');
   if (!file) return;
@@ -255,7 +215,7 @@ async function restore() {
     h('p', {}, `${d.profiles.length === 1 ? 'Profile' : 'Profiles'} ${d.profiles.join(', ')} with ${d.tiles} buttons and ${d.icons} pictures.`),
     runs && h('p.warn', {}, `It contains ${runs}. If it isn’t your own backup, look at those buttons before you press them.`),
     d.plugins.length > 0 && h('p', {}, `It uses these plugins: ${d.plugins.join(', ')}.`),
-    isDirty() && h('p.warn', {}, 'You have unsaved changes on the Deck page. They will be lost.'),
+    isDirty() && h('p.warn', {}, 'You have unsaved changes in the layout editor. They will be lost.'),
     h('div.actions', {}, button('Cancel', () => close()), button('Replace my whole deck', () => close('replace'), 'danger'), button('Add its profiles', () => close('add'), 'primary'))]);
   if (!mode) return;
   await api('POST', `backup/restore?mode=${mode}`, file);

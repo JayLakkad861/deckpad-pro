@@ -1,6 +1,8 @@
 """The interface every OS implementation provides."""
 from __future__ import annotations
 
+import os
+import threading
 from abc import ABC, abstractmethod
 
 MEDIA_OPS = ("play_pause", "next", "prev", "stop")
@@ -26,8 +28,8 @@ class Platform(ABC):
         """Start a program."""
 
     @abstractmethod
-    def media(self, op: str) -> None:
-        """One of MEDIA_OPS."""
+    def media(self, op: str, app: str | None = None) -> None:
+        """One of MEDIA_OPS, for whatever plays, or only for `app` (an id from media_apps)."""
 
     @abstractmethod
     def volume(self, op: str, step: int = 5, value: int | None = None) -> int | None:
@@ -61,6 +63,49 @@ class Platform(ABC):
 
     def wait_for_modifiers(self) -> None:
         """Returns once Ctrl, Alt, Shift and Win are released (or after a moment)."""
+
+    # ---- What can be picked for a tile. Only reads. ------------------------------------------------
+    def scan_apps(self, folders: list[str]) -> list[dict]:
+        """Installed programs, best source first, duplicates included (see windows/appscan.py)."""
+        return []
+
+    def shell_icon(self, target: str):
+        """The icon of a program, shortcut or file as a PIL image; None = there is none."""
+        return None
+
+    def program_name(self, path: str) -> str:
+        """The name a program gives itself ("Internet Explorer" for iexplore.exe); "" = unknown."""
+        return ""
+
+    def known_folder(self, name: str) -> str | None:
+        """Where "desktop", "documents", "downloads", "recent" or "program_files" is on this PC."""
+        home = {"desktop": "Desktop", "documents": "Documents", "downloads": "Downloads"}.get(name)
+        return os.path.join(os.path.expanduser("~"), home) if home else None
+
+    def link_target(self, path: str) -> str:
+        """What a shortcut file points to; "" = unknown."""
+        return ""
+
+    def open_windows(self) -> list[dict]:
+        """[{app, path, name, title}] of open apps, front-most first. app is the exe name."""
+        return []
+
+    def audio_outputs(self) -> list[dict]:
+        """[{id, name, default}] of connected sound outputs."""
+        return []
+
+    def media_apps(self) -> list[dict]:
+        """[{app, name, title, playing}] of apps that have something to play."""
+        return []
+
+    def record_keys(self, cancel: threading.Event, timeout: float) -> list[str]:
+        """Waits for one shortcut on this PC's keyboard; [] = none came."""
+        raise PlatformError(f"Recording keys is not supported on {self.name} yet")
+
+    # ---- -------------------------------------------------------------------------------------------
+    def set_audio_output(self, device: str) -> None:
+        """Makes a device from audio_outputs the default one."""
+        raise PlatformError(f"Switching the sound output is not supported on {self.name} yet")
 
     def script_flags(self) -> int:
         """subprocess creationflags that hide a script's console window."""

@@ -36,20 +36,25 @@ Windows warns about an unknown publisher, because the program has no paid signin
 - Open **Developer options** and switch on **USB debugging**.
 - Plug the phone into the PC. When it asks, tick **Always allow from this computer** and tap **Allow**.
 
-**4. Install the phone app.** In the DeckPad window, choose **Phones → Install the app on the phone**.
+**4. Install the phone app.** In the DeckPad window, choose **Devices → Install the app on the phone**.
 
 **5. Pair.** Click **Pair a phone**, open DeckPad Pro on the phone, tap **Scan QR code** and scan the code. Your deck appears.
 
 ## Make your own buttons
 
-![The editor on the PC: the deck on the left, the settings of the selected button on the right](docs/images/editor.png)
+![The layout editor on the PC: the sidebar on the left, the deck in the middle, the settings of the page on the right](docs/images/editor.png)
 
 1. Click the DeckPad icon next to the clock.
 2. Click an empty cell to add a button. Drag a button to move it, or drag its corner to resize it.
 3. Choose its look under **Look** and what it does under **Action**. **Test on this PC** tries it out.
-4. Press **Ctrl+S**. The phone updates right away.
+4. The phone shows every change a moment later. Switch **Live sync** off to save yourself with **Ctrl+S**.
 
-You can also edit on the phone: tap the pencil ✏️. A PIN can lock the editor there.
+You can also edit on the phone: hold a button for **Edit**, **Duplicate**, **Move** and **Delete**, or open the menu in the top right corner
+and choose **Edit deck**. A PIN can lock editing there. The same menu has:
+
+- **Dashboard:** how hard the PC is working. **Edit** changes the order of the cards and the warning levels.
+- **Profiles:** different decks for different programs, also ready-made ones for gaming, streaming, productivity or development.
+- **Settings:** theme, accent colour, button style and background.
 
 **Good to know**
 - **Wi-Fi:** switch on **Settings → Allow Wi-Fi**, then pair the phone again.
@@ -76,7 +81,7 @@ if other people use it. Details: [SECURITY.md](SECURITY.md).
 | The phone app can't be updated | If it came from somewhere else, uninstall it once, install it again and pair. Your deck is stored on the PC. |
 | The phone stays on "Reconnecting…" | Plug the cable in again, and check that DeckPad is running on the PC. |
 | Shortcuts do nothing in some programs | Windows blocks them in programs that run as administrator, unless DeckPad does too. |
-| A button does nothing | Open **Log** in the DeckPad window. It shows the reason. |
+| A button does nothing | Open **Logs** in the DeckPad window. It shows the reason. |
 
 Still stuck? [Open an issue](https://github.com/JayLakkad861/deckpad-pro/issues).
 

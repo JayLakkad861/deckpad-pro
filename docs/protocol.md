@@ -20,7 +20,7 @@ All messages are JSON objects with a `t` (type) field.
 | Direction | Message | Notes |
 |---|---|---|
 | phone → PC | `{"t":"hello","v":1,"device":ID,"token":TOKEN,"have":REV}` | Must be the first message, within 5 s. `have` is the revision of the phone's cached config (0 if none). |
-| PC → phone | `{"t":"welcome","v":1,"server":NAME,"version":"1.0.4","revision":REV,"configSame":bool}` | |
+| PC → phone | `{"t":"welcome","v":1,"server":NAME,"version":"1.1.0","revision":REV,"configSame":bool,"profiles":true}` | `profiles`: this PC understands `profile.shown`. |
 | PC → phone | `{"t":"config","revision":REV,"config":{...}}` | Sent after welcome unless `configSame`, and again whenever config.json changes. |
 | phone → PC | `{"t":"press","id":N,"tile":TILE_ID,"trigger":"press"\|"hold"\|"double"}` | `hold` runs the tile's `holdAction`, `double` its `doubleAction` (both fall back to `action`). A `toggle` action is resolved by the PC: it runs `off` when the tile is on, else `on`, then flips the state. Its ack carries `"value":{"on":bool}`. |
 | PC → phone | `{"t":"ack","id":N,"ok":bool,"ms":1.2,"error":null\|"msg","value":any}` | `ms` is the action's execution time on the PC. |
@@ -29,7 +29,9 @@ All messages are JSON objects with a `t` (type) field.
 | phone → PC | `{"t":"config.put","id":N,"base":REV,"force":bool,"config":{...}}` | Saves the phone's edited layout. `base` is the revision the edit started from. The PC keeps its own `server` section. |
 | PC → phone | `{"t":"config.result","id":N,"ok":true,"revision":REV}` | Then the new config is pushed to **every** connected phone. |
 | PC → phone | `{"t":"config.result","id":N,"ok":false,"code":"conflict","revision":REV,"error":"…"}` | `config.json` changed since `base`. The phone offers Overwrite (`force:true`) or Discard. `code:"invalid"` means validation failed, or editing from phones is switched off (`server.phone_edit: false`). Nothing was written. |
-| phone → PC | `{"t":"icon.put","id":N,"data":BASE64}` | Uploads an image (max 4 MB). The PC re-encodes it to a PNG of at most 256 px. |
+| phone → PC | `{"t":"action.test","id":N,"tile":TILE_ID,"action":{…}}` | Runs an action that is not saved yet (**Test on the PC** in the editor). Refused while `phone_edit` is off. |
+| PC → phone | `{"t":"action.tested","id":N,"ok":bool,"error","value"}` | |
+| phone → PC | `{"t":"icon.put","id":N,"data":BASE64,"kind":"background"}` | Uploads an image (max 4 MB). The PC re-encodes it to a PNG of at most 256 px, or at most 1600 px when the optional `kind` is `background`. |
 | PC → phone | `{"t":"icon.saved","id":N,"ok":true,"icon":"img:<20 hex>.png"}` | The name is the content hash. Put it in a tile's `icon`. |
 | phone → PC | `{"t":"icon.get","id":N,"name":"<20 hex>.png"}` | The phone fetches icons it does not have cached. |
 | PC → phone | `{"t":"icon","id":N,"name":…,"ok":bool,"data":BASE64}` | |
@@ -38,8 +40,40 @@ All messages are JSON objects with a `t` (type) field.
 | PC → phone | `{"t":"vitals","ts":MS,"m":{"cpu.usage":12.5,…}}` | One sample every `server.vitals_interval_ms` (default 1000). A missing key means "no reading this time". |
 | PC → phone | `{"t":"state","tiles":{"mute":true,"rec":false}}` | On/off of every toggle tile. Sent after welcome (and `config`), and again to every phone whenever one changes: by a press, or when a sensed state (`mute`, `mic_mute`) changes on the PC (checked every 2 s while a phone is connected). Saved in `states.json`. |
 | PC → phone | `{"t":"profile","id":PROFILE_ID\|null,"app":"obs64.exe"\|null}` | The profile whose `apps` lists the app in front on the PC, checked every second while a phone is connected. Sent after welcome and when the matching profile changes. `null` id = no profile claims the app: the phone goes back to the profile the user picked. The Windows shell (desktop, taskbar, Start) is ignored. |
+| PC → phone | `{"t":"profile.show","id":PROFILE_ID}` | Chosen in the PC window or the tray. The phone switches as if it had been picked there. |
+| phone → PC | `{"t":"profile.shown","id":PROFILE_ID}` | The profile on the phone's screen, after welcome and whenever it changes. Only sent when welcome has `profiles`. |
 | phone → PC | `{"t":"actions.get"}` | Asks which plugin actions exist. |
 | PC → phone | `{"t":"actions","plugins":[{"type":"obs.scene","label","plugin","hint","fields":[{"key","label","kind","default",…}]}]}` | The answer, and again to every phone that asked whenever plugins change. `kind` is `text`, `multiline`, `number`, `choice` (with `options`) or `switch`. If an ack's `value` is a string, the phone shows it. |
+
+### Picking apps, files and websites
+
+Questions a picker asks while a tile is made. Each is `{"t":TYPE,"id":N,…}` and is answered with the same `t` and `id` plus
+`"ok":true` and the fields below, or `"ok":false,"error":"…"`. Answers can come in any order, and presses never wait for them.
+A phone can have 24 questions open. All are refused while `server.phone_edit` is `false`.
+
+| `t` | Asked with | Answer |
+|---|---|---|
+| `apps.get` | `have`: version of the cached list | `version`, `scanned` (Unix s), `scanning`, and `apps` unless `have` is current: `[{"id","name","publisher","kind":"desktop"\|"store"\|"portable","game","used","fav"}]` |
+| `apps.refresh` | | Searches the PC again, then answers like `apps.get` |
+| `apps.icons` | `ids` (max 60) | `icons`: `{id: BASE64 PNG of 96 px, or null}` |
+| `apps.pick` | `ids` (max 60) | `items`: `[{"id","label","icon":"img:…","action"}]` in the same order, ready for tiles. `icon` is `""` if the app has none. |
+| `apps.favorite` | `app`, `on` | |
+| `files.list` | `path` (`""` = start), `programs`: only show programs | Start: `places`, `pinned`, `recent`. Folder: `path`, `crumbs`, `entries`: `[{"name","path","dir","size","modified"}]` (folders first, max 2000, then `more` is true), `pinned` |
+| `files.pin` | `path`, `on` | |
+| `files.pick` | `path` | `label`, `icon`, `action` |
+| `web.lookup` | `url` | `url`, `label`, `icon`, `reached`. The PC asks the website itself. |
+| `web.bookmarks` | | `bookmarks`: `[{"title","url","folder","browser"}]` |
+| `audio.list` | | `outputs`: `[{"id","name","default"}]` |
+| `media.list` | | `apps`: `[{"app","name","title","playing","png"}]`, the apps that have something to play |
+| `templates.list` | | `templates`: the starter decks, and `changed`: whether the deck is no longer the one DeckPad came with. |
+| `windows.list` | | `windows`: `[{"app","name","title","png"}]`, the one in front first. `app` is the exe name. |
+| `keys.record` | | `keys`: the shortcut pressed on the PC's keyboard, `[]` when none came within 10 seconds. Those key presses reach no other program. One phone at a time. |
+| `keys.cancel` | | Ends the recording. |
+
+`{"t":"apps.changed"}` goes to phones that asked for the list when a search finds something new.
+
+The list is also there over HTTPS: `GET /apps` and `GET /apps/{id}/icon` (PNG), with the headers `Authorization: Bearer TOKEN` and
+`X-DeckPad-Device: ID`.
 
 Close codes: `4001` unauthorized, `4002` protocol version mismatch, `4003` device unpaired on the PC.
 Both sides also send WebSocket-level pings (PC every 20 s, phone every 15 s) to detect dead links.
@@ -59,7 +93,15 @@ Both sides also send WebSocket-level pings (PC every 20 s, phone every 15 s) to 
     "labelScale": 0.13,    // 0.04-0.4
     "tileAspect": 0.0,     // 0 = fill the screen, otherwise width/height of a cell (1 = square), max 4
     "showLabels": true,
+    "tileStyle": "flat",   // flat, glass, neumorphic, outlined
+    "glow": false,         // a soft light around tiles that are on
+    "ripple": false,       // a wave from the finger while pressing
+    "backdrop": { "type": "theme", "color": "", "color2": "", "image": "", "dim": 0.35 },
+                           // type: theme, solid, gradient, image ("img:…", darkened by dim 0-0.9), animated
+    "dashboard": [],       // cards in order: { "metric": "cpu.usage", "type": "ring", "warn": 75, "crit": 90 }
+                           // type: ring, gauge, line, bar, value. [] = chosen automatically
     "theme": { "mode": "amoled",   // dark | amoled | light | dynamic (Android 12+) | custom
+               "accent": "",      // "" = the theme's own; blue, mint, violet, coral, amber, or "#RRGGBB"
                "custom": { "background": "#0B1020", "tile": "#1C2541", "text": "#FFFFFF", "accent": "#5BC0BE" } }
   },
   "activeProfile": "default",
@@ -84,6 +126,8 @@ Tile style fields (all optional; `""` means "use the theme"):
 | `pressedBg` | Background while pressed |
 | `border`, `borderWidth` | Border colour and width (0-8 dp) |
 | `iconScale` | Overrides the deck's icon size for this tile |
+| `style` | Overrides the deck's `tileStyle`; `""` = like the deck |
+| `radius` | Overrides the deck's corners, 0-64; `-1` = like the deck |
 | `labelPos` | `bottom`, `top`, `hidden`, or `only` (label only, large) |
 | `bold` | Bold label |
 

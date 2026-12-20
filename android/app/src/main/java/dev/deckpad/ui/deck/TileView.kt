@@ -2,7 +2,10 @@ package dev.deckpad.ui.deck
 
 import android.view.HapticFeedbackConstants
 import android.view.SoundEffectConstants
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.keyframes
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -10,6 +13,9 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -19,28 +25,42 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsPropertyReceiver
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -51,13 +71,15 @@ import dev.deckpad.data.model.DeckSettings
 import dev.deckpad.data.model.Tile
 import dev.deckpad.data.store.IconCache
 import dev.deckpad.domain.DeckNav
+import dev.deckpad.domain.TileLooks
 import dev.deckpad.ui.icons.MaterialIconSet
+import dev.deckpad.ui.theme.Deck
 import dev.deckpad.ui.theme.LocalDeckColors
+import dev.deckpad.ui.theme.Motion
 import dev.deckpad.ui.theme.parseHexColor
+import kotlinx.coroutines.launch
 
 val LocalIconCache = staticCompositionLocalOf<IconCache?> { null }
-
-private val ErrorRed = Color(0xFFFF5252)
 
 /** How a tile looks (no input handling). Used by the deck and by the editor. */
 @Composable
@@ -67,26 +89,31 @@ fun TileFace(
     modifier: Modifier = Modifier,
     pressed: Boolean = false,
     outline: Color? = null,
+    /** Shows a wave for the presses it reports. */
+    touches: MutableInteractionSource? = null,
 ) {
     val theme = LocalDeckColors.current
-    val shape = RoundedCornerShape(deck.tileRadius.dp)
+    val shape = RoundedCornerShape((if (tile.radius >= 0) tile.radius else deck.tileRadius).dp)
     val bg = parseHexColor(tile.bg, theme.tile)
-    val bg2 = if (tile.bg2.isBlank()) null else parseHexColor(tile.bg2, bg)
-    val fg = parseHexColor(tile.fg, theme.text)
-    val pressedBg = if (tile.pressedBg.isBlank()) lerpToWhite(bg) else parseHexColor(tile.pressedBg, bg)
-    val background = when {
-        pressed -> Brush.verticalGradient(listOf(pressedBg, pressedBg))
-        bg2 != null -> Brush.verticalGradient(listOf(bg, bg2))
-        else -> Brush.verticalGradient(listOf(bg, bg))
-    }
+    val look = TileLooks.of(
+        style = tile.style.ifEmpty { deck.tileStyle },
+        bg = if (pressed && tile.pressedBg.isNotBlank()) parseHexColor(tile.pressedBg, bg) else bg,
+        bg2 = if (tile.bg2.isBlank() || (pressed && tile.pressedBg.isNotBlank())) null else parseHexColor(tile.bg2, bg),
+        text = parseHexColor(tile.fg, theme.text), behind = backdropColor(deck.backdrop), accent = theme.accent,
+        own = tile.bg.isNotBlank(), pressed = pressed && tile.pressedBg.isBlank(),
+    )
+    val fg = look.text
     val border = when {
         outline != null -> Modifier.border(3.dp, outline, shape)
         tile.borderWidth > 0 -> Modifier.border(tile.borderWidth.dp, parseHexColor(tile.border, theme.accent), shape)
+        look.edgeWidth > 0f -> Modifier.border(look.edgeWidth.dp, Brush.verticalGradient(listOf(look.edgeTop, look.edgeBottom)), shape)
         else -> Modifier
     }
 
     BoxWithConstraints(
-        modifier = modifier.fillMaxSize().clip(shape).background(background, shape).then(border),
+        modifier = modifier.fillMaxSize().clip(shape)
+            .background(Brush.verticalGradient(listOf(look.top, look.bottom)), shape).then(border)
+            .then(if (touches != null) Modifier.indication(touches, ripple(color = fg)) else Modifier),
         contentAlignment = Alignment.Center,
     ) {
         val side = min(maxWidth, maxHeight)
@@ -150,31 +177,56 @@ fun TileIcon(icon: String, size: androidx.compose.ui.unit.Dp, tint: Color) {
     }
 }
 
+/** A soft light around a tile, [reach] wide. A few rings instead of a blur: old phones can't blur quickly. */
+private fun Modifier.glow(color: Color, radius: Float) = drawBehind {
+    val step = 2.dp.toPx()
+    val corner = radius.dp.toPx().coerceAtMost(size.minDimension / 2)
+    for (i in 0 until 6) {
+        val out = step * (i + 0.5f)
+        drawRoundRect(
+            color.copy(alpha = 0.35f * (1f - i / 6f)), Offset(-out, -out), Size(size.width + out * 2, size.height + out * 2),
+            CornerRadius(corner + out), Stroke(step + 0.5f),
+        )
+    }
+}
+
+/** What a tile can do. The deck makes it once, so that a change in one tile doesn't redraw the others. */
+class TileEvents(val trigger: (Tile, String) -> Unit, val options: (Tile) -> Unit)
+
 /**
- * A deck button. Tap = "press"; long press = "hold" when the tile has a holdAction; double tap =
- * "double" when it has a doubleAction (only then do single taps wait to rule out a second tap).
- * With deck.fireOnDown (and neither of those) it fires as soon as the finger touches.
+ * A deck button. Tap = "press"; double tap = "double" when it has a doubleAction (only then do single taps wait to rule
+ * out a second tap). A long press opens the tile's menu, or runs its holdAction when it has one.
+ * With deck.fireOnDown (and no hold or double action) it fires as soon as the finger touches.
  * [on] = a toggle tile that is switched on: drawn with its "on" look, or outlined in the accent.
  */
 @Composable
-fun TileView(
-    tile: Tile,
-    deck: DeckSettings,
-    connected: Boolean,
-    haptics: Boolean,
-    error: Boolean,
-    onTrigger: (Tile, String) -> Unit,
-    on: Boolean = false,
-) {
+fun TileView(tile: Tile, deck: DeckSettings, connected: Boolean, haptics: Boolean, error: Boolean, events: TileEvents, on: Boolean = false) {
     var pressed by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(if (pressed) 0.93f else 1f, label = "tile-press")
+    val scale = remember { Animatable(1f) }
+    LaunchedEffect(pressed) {
+        if (pressed) scale.animateTo(0.93f, tween(Motion.PRESS)) else scale.animateTo(1f, Motion.drop())
+    }
+    val solid by animateFloatAsState(if (connected) 1f else 0.45f, Motion.sheetIn(), label = "connected")
+    // A press that failed shakes the tile once, besides the red outline.
+    val shake = remember { Animatable(0f) }
+    LaunchedEffect(error) {
+        if (error) shake.animateTo(0f, keyframes {
+            durationMillis = 300
+            -6f at 60
+            6f at 140
+            -3f at 220
+        })
+    }
     val view = LocalView.current
+    val scope = rememberCoroutineScope()
+    val touches = remember { MutableInteractionSource() }
     val hasHold = tile.holdAction != null
     val hasDouble = tile.doubleAction != null
     val fireOnDown = deck.fireOnDown && !hasHold && !hasDouble
-    val currentTrigger by rememberUpdatedState(onTrigger)
     val currentHaptics by rememberUpdatedState(haptics)
     val currentSound by rememberUpdatedState(deck.clickSound)
+    val currentRipple by rememberUpdatedState(deck.ripple)
+    val currentEvents by rememberUpdatedState(events)
     val currentTile by rememberUpdatedState(tile)
 
     fun feedback(long: Boolean = false) {
@@ -184,72 +236,87 @@ fun TileView(
         if (currentSound && !long) view.playSoundEffect(SoundEffectConstants.CLICK)
     }
 
+    fun wave(at: Offset): PressInteraction.Press? =
+        if (currentRipple) PressInteraction.Press(at).also { scope.launch { touches.emit(it) } } else null
+
+    fun end(wave: PressInteraction.Press?) {
+        if (wave != null) scope.launch { touches.emit(PressInteraction.Release(wave)) }
+    }
+
     // A live-data tile without actions is a display only: no press feedback, no "no action" error.
     val displayOnly = tile.widget != null && tile.action == null && !hasHold && !hasDouble
-    val gestures = if (displayOnly) {
-        Modifier
-    } else if (fireOnDown) {
+    val gestures = if (fireOnDown && !displayOnly) {
         Modifier.pointerInput(tile.id, true) {
             awaitEachGesture {
-                awaitFirstDown()
+                val down = awaitFirstDown()
                 pressed = true
                 feedback()
-                currentTrigger(currentTile, "press")
+                val wave = wave(down.position)
+                currentEvents.trigger(currentTile, "press")
                 waitForUpOrCancellation()
+                end(wave)
                 pressed = false
             }
         }
     } else {
-        Modifier.pointerInput(tile.id, hasHold, hasDouble) {
+        Modifier.pointerInput(tile.id, hasHold, hasDouble, displayOnly) {
             detectTapGestures(
                 onDoubleTap = if (hasDouble) {
-                    { _ -> currentTrigger(currentTile, "double") }
+                    { _ -> currentEvents.trigger(currentTile, "double") }
                 } else null,
-                onPress = {
-                    pressed = true
-                    feedback()
-                    tryAwaitRelease()
-                    pressed = false
-                },
-                onTap = { currentTrigger(currentTile, "press") },
-                onLongPress = if (hasHold) {
-                    { _ ->
-                        feedback(long = true)
-                        currentTrigger(currentTile, "hold")
+                onPress = { at ->
+                    if (!displayOnly) {
+                        pressed = true
+                        feedback()
+                        val wave = wave(at)
+                        tryAwaitRelease()
+                        end(wave)
+                        pressed = false
                     }
-                } else null,
+                },
+                onTap = { if (!displayOnly) currentEvents.trigger(currentTile, "press") },
+                onLongPress = {
+                    feedback(long = true)
+                    if (hasHold) currentEvents.trigger(currentTile, "hold") else currentEvents.options(currentTile)
+                },
             )
         }
     }
 
     val customOn = on && DeckNav.hasOnLook(tile)
+    val accent = LocalDeckColors.current.accent
+    val radius = (if (tile.radius >= 0) tile.radius else deck.tileRadius).toFloat()
     TileFace(
         tile = if (customOn) DeckNav.onFace(tile) else tile,
         deck = deck,
         pressed = pressed,
         outline = when {
-            error -> ErrorRed
-            on && !customOn -> LocalDeckColors.current.accent
+            error -> Deck.colors.error
+            on && !customOn -> accent
             else -> null
         },
+        touches = if (deck.ripple) touches else null,
         modifier = Modifier
             .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-                alpha = if (connected) 1f else 0.45f
+                scaleX = scale.value
+                scaleY = scale.value
+                alpha = solid
+                translationX = shake.value.dp.toPx()
             }
+            .then(if (on && deck.glow) Modifier.glow(accent, radius) else Modifier)
             .then(gestures)
-            .semantics {
-                if (!displayOnly) role = Role.Button
-                contentDescription = tile.label.ifEmpty { tile.widget?.metric ?: tile.id } +
-                    if (DeckNav.isToggle(tile)) (if (on) ", on" else ", off") else ""
+            .spoken(replace = tile.widget == null) {
+                if (tile.widget == null) contentDescription = tile.label.ifEmpty { "Tile without a name" }
+                if (DeckNav.isToggle(tile)) stateDescription = if (on) "On" else "Off"
+                if (!displayOnly) {
+                    role = Role.Button
+                    onClick { currentEvents.trigger(currentTile, "press"); true }
+                }
+                customActions = listOf(CustomAccessibilityAction("Tile menu") { currentEvents.options(currentTile); true })
             },
     )
 }
 
-private fun lerpToWhite(c: Color, t: Float = 0.18f) = Color(
-    red = c.red + (1f - c.red) * t,
-    green = c.green + (1f - c.green) * t,
-    blue = c.blue + (1f - c.blue) * t,
-    alpha = c.alpha,
-)
+/** A plain tile is read by its name once; a live-data tile keeps the values drawn inside it. */
+private fun Modifier.spoken(replace: Boolean, properties: SemanticsPropertyReceiver.() -> Unit): Modifier =
+    if (replace) clearAndSetSemantics(properties) else semantics(mergeDescendants = true, properties)

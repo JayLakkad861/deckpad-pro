@@ -10,7 +10,7 @@ from .base import Platform
 def get_platform(dry_run: bool = False) -> Platform:
     if dry_run:
         from .dryrun import DryRunPlatform
-        return DryRunPlatform()
+        return DryRunPlatform(get_platform())
     if sys.platform == "win32":
         from .windows import WindowsPlatform
         return WindowsPlatform()

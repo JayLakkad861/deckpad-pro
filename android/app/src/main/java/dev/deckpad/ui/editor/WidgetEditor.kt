@@ -183,7 +183,7 @@ private fun MetricPicker(metas: Map<String, MetricMeta>, current: String, onDism
 
 /** Number field that allows empty (= null). Keeps the user's typing while it doesn't parse. */
 @Composable
-private fun FloatField(label: String, value: Float?, modifier: Modifier, onChange: (Float?) -> Unit) {
+fun FloatField(label: String, value: Float?, modifier: Modifier, onChange: (Float?) -> Unit) {
     var text by remember { mutableStateOf(value?.let(::plain) ?: "") }
     OutlinedTextField(
         value = text,

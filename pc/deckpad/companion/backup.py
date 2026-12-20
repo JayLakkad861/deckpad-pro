@@ -27,9 +27,15 @@ def _tiles(profiles: list) -> Iterator[dict]:
             yield from pg.get("tiles", [])
 
 
-def _icons_used(profiles: list) -> set[str]:
-    return {t[k][4:] for t in _tiles(profiles) for k in ICON_KEYS
-            if isinstance(t.get(k), str) and t[k].startswith("img:")}
+def _background(cfg: dict) -> dict:
+    deck = cfg.get("deck")
+    back = deck.get("backdrop") if isinstance(deck, dict) else None
+    return back if isinstance(back, dict) else {}
+
+
+def _icons_used(cfg: dict) -> set[str]:
+    used = [t.get(k) for t in _tiles(cfg["profiles"]) for k in ICON_KEYS] + [_background(cfg).get("image")]
+    return {i[4:] for i in used if isinstance(i, str) and i.startswith("img:")}
 
 
 def walk_actions(action, visit: Callable[[dict], None]) -> None:
@@ -49,7 +55,7 @@ def make_backup(config: ConfigStore, icons: IconStore) -> bytes:
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("deck.json", json.dumps({"format": FORMAT, "version": 1, "config": cfg}, indent=2,
                                            ensure_ascii=False))
-        for name in sorted(_icons_used(cfg["profiles"])):
+        for name in sorted(_icons_used(cfg)):
             try:
                 z.writestr(f"icons/{name}", icons.get(name))
             except IconError:
@@ -142,13 +148,16 @@ def restore(config: ConfigStore, icons: IconStore, data: bytes, mode: str) -> di
     new_names = {}
     for name, raw in images.items():
         try:
-            new_names[name] = icons.put(raw)
+            new_names[name] = icons.put(raw, background=name.endswith(".jpg"))
         except IconError:
             pass
     for t in _tiles(cfg["profiles"]):
         for k in ICON_KEYS:
             if isinstance(t.get(k), str) and t[k][4:] in new_names and t[k].startswith("img:"):
                 t[k] = "img:" + new_names[t[k][4:]]
+    back = _background(cfg)
+    if str(back.get("image"))[4:] in new_names:
+        back["image"] = "img:" + new_names[back["image"][4:]]
     try:
         if mode == "add":
             cfg = merge_profiles({k: v for k, v in config.get().items() if k != "server"}, cfg["profiles"])
