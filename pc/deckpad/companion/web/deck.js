@@ -230,7 +230,7 @@ export function removeTile() {
   offerUndo(`“${t.label || 'Button'}” is deleted.`);
 }
 /** Only until the next change: Undo takes back the latest one. */
-function offerUndo(text) {
+export function offerUndo(text) {
   undoToast = toast(text, '', { label: 'Undo', run: () => history('undo') });
 }
 function history(step) {
@@ -244,7 +244,7 @@ function history(step) {
 function measure() {
   const room = S.el.stage.getBoundingClientRect();
   return geometry(S.doc.cfg.deck, page(), profile().pages,
-    Math.max(0.2, Math.min((room.width - 56) / SCREEN[0], (room.height - 56) / SCREEN[1], 1.8)));
+    Math.max(0.2, Math.min((room.width - 56) / SCREEN[0], (room.height - 104) / SCREEN[1], 1.8)));
 }
 
 let faces = new Map();
@@ -282,7 +282,8 @@ function renderStage() {
     faces.set(t.id, [face, g.box(t), g.px]);
     screen.append(node);
   }
-  S.el.stage.replaceChildren(screen);
+  S.el.stage.replaceChildren(screen, h('p.hint.tip', {}, S.mode === 'library' ? 'Drag an action here, or click it to use the next free place.'
+    : 'Drag to move. Drag a corner to resize. Arrow keys also work.'));
   const at = profile().pages.indexOf(page());
   shown = { g, screen, pageId: page().id, at, profileId: profile().id };
   drawTiles();
@@ -454,8 +455,8 @@ function renderBar() {
       S.doc.cfg.profiles.map((x) => h('option', { value: x.id, selected: x.id === p.id }, nameOf(x)))),
     h('div.pages', { role: 'group', 'aria-label': 'Pages' },
       p.pages.map((pg) => h('button.tab', { type: 'button', 'aria-pressed': String(pg.id === page().id), 'data-k': `pg-${pg.id}`,
-        onclick: () => openPage(pg.id) }, pg.folder && glyph('folder', 14), nameOf(pg)))),
-    iconButton('add', 'New page', newPage, { 'data-k': 'newpage' }),
+        onclick: () => openPage(pg.id) }, pg.folder && glyph('folder', 14), nameOf(pg))),
+      h('button.tab', { type: 'button', title: 'New page', 'data-k': 'newpage', onclick: newPage }, glyph('add', 14), 'Page')),
     h('div.end', {},
       iconButton('undo', 'Undo (Ctrl+Z)', () => history('undo'), { disabled: !S.doc.past.length }),
       iconButton('redo', 'Redo (Ctrl+Y)', () => history('redo'), { disabled: !S.doc.future.length }), S.el.status));

@@ -22,7 +22,7 @@ data class DeckColors(
 }
 
 val AmoledColors = DeckColors(Color(0xFF000000), Color(0xFF161616), Color(0xFFFFFFFF), Color(0xFF64B5F6))
-val DarkColors = DeckColors(Color(0xFF121212), Color(0xFF2A2A2E), Color(0xFFFFFFFF), Color(0xFF90CAF9))
+val DarkColors = DeckColors(Color(0xFF0E1116), Color(0xFF1F2630), Color(0xFFF2F5F9), Color(0xFF6CB6FF))
 val LightColors = DeckColors(Color(0xFFEEF0F3), Color(0xFFFFFFFF), Color(0xFF1B1B1F), Color(0xFF1565C0))
 
 val LocalDeckColors = staticCompositionLocalOf { AmoledColors }

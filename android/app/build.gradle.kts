@@ -19,8 +19,8 @@ android {
         applicationId = "dev.deckpad.pro"
         minSdk = 24
         targetSdk = 35
-        versionCode = 9
-        versionName = "1.1.0"
+        versionCode = 10
+        versionName = "1.2.0"
         manifestPlaceholders["appLabel"] = "@string/app_name"
     }
 

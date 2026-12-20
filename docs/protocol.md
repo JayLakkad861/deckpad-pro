@@ -20,7 +20,7 @@ All messages are JSON objects with a `t` (type) field.
 | Direction | Message | Notes |
 |---|---|---|
 | phone → PC | `{"t":"hello","v":1,"device":ID,"token":TOKEN,"have":REV}` | Must be the first message, within 5 s. `have` is the revision of the phone's cached config (0 if none). |
-| PC → phone | `{"t":"welcome","v":1,"server":NAME,"version":"1.1.0","revision":REV,"configSame":bool,"profiles":true}` | `profiles`: this PC understands `profile.shown`. |
+| PC → phone | `{"t":"welcome","v":1,"server":NAME,"version":"1.2.0","revision":REV,"configSame":bool,"profiles":true}` | `profiles`: this PC understands `profile.shown`. |
 | PC → phone | `{"t":"config","revision":REV,"config":{...}}` | Sent after welcome unless `configSame`, and again whenever config.json changes. |
 | phone → PC | `{"t":"press","id":N,"tile":TILE_ID,"trigger":"press"\|"hold"\|"double"}` | `hold` runs the tile's `holdAction`, `double` its `doubleAction` (both fall back to `action`). A `toggle` action is resolved by the PC: it runs `off` when the tile is on, else `on`, then flips the state. Its ack carries `"value":{"on":bool}`. |
 | PC → phone | `{"t":"ack","id":N,"ok":bool,"ms":1.2,"error":null\|"msg","value":any}` | `ms` is the action's execution time on the PC. |
@@ -87,10 +87,10 @@ Both sides also send WebSocket-level pings (PC every 20 s, phone every 15 s) to 
   "deck": {
     "haptics": true, "clickSound": false, "keepScreenOn": true, "fireOnDown": false,
     "tileRadius": 16,      // 0-64 dp
-    "tileSpacing": 8,      // 0-48 dp
+    "tileSpacing": 10,     // 0-48 dp
     "pagePadding": 8,      // 0-64 dp
-    "iconScale": 0.40,     // 0.05-0.9, icon size as a fraction of the tile's short side
-    "labelScale": 0.13,    // 0.04-0.4
+    "iconScale": 0.34,     // 0.05-0.9, icon size as a fraction of the tile's short side
+    "labelScale": 0.14,    // 0.04-0.4
     "tileAspect": 0.0,     // 0 = fill the screen, otherwise width/height of a cell (1 = square), max 4
     "showLabels": true,
     "tileStyle": "flat",   // flat, glass, neumorphic, outlined
@@ -100,8 +100,8 @@ Both sides also send WebSocket-level pings (PC every 20 s, phone every 15 s) to 
                            // type: theme, solid, gradient, image ("img:…", darkened by dim 0-0.9), animated
     "dashboard": [],       // cards in order: { "metric": "cpu.usage", "type": "ring", "warn": 75, "crit": 90 }
                            // type: ring, gauge, line, bar, value. [] = chosen automatically
-    "theme": { "mode": "amoled",   // dark | amoled | light | dynamic (Android 12+) | custom
-               "accent": "",      // "" = the theme's own; blue, mint, violet, coral, amber, or "#RRGGBB"
+    "theme": { "mode": "dark",     // dark | amoled | light | dynamic (Android 12+) | custom
+               "accent": "blue",  // "" = the theme's own; blue, mint, violet, coral, amber, or "#RRGGBB"
                "custom": { "background": "#0B1020", "tile": "#1C2541", "text": "#FFFFFF", "accent": "#5BC0BE" } }
   },
   "activeProfile": "default",
@@ -140,7 +140,7 @@ Colours are `#RRGGBB` or `#AARRGGBB`. A config from the first versions (with `de
 | tile | `doubleAction` | Action for a double tap. Only tiles with one delay single taps (~300 ms) |
 | tile | `confirm` | `true`: the phone asks before running the tap action |
 | tile | `pcHotkey` | Keyboard shortcut on the PC for the tap action, e.g. `["ctrl","alt","f1"]`. Phones keep it unchanged |
-| tile | `onLabel`, `onIcon`, `onBg` | A toggle tile's look while on. All empty = outlined in the theme accent |
+| tile | `onLabel`, `onIcon`, `onBg` | A toggle tile's look while on. With neither `onBg` nor `bg`, the tile is filled with the accent (style `outlined`: outlined in it) |
 | page | `folder` | `true`: not reachable by swiping; opened by a `folder` action |
 | profile | `apps` | Exe names, e.g. `["obs64.exe"]`. The deck switches to this profile while one is in front on the PC |
 

@@ -33,7 +33,7 @@ def test_m1_config_is_upgraded_with_style_defaults(tmp_path):
     deck = loaded["deck"]
     assert deck["haptics"] is False
     assert "background" not in deck
-    assert deck["iconScale"] == 0.40 and deck["theme"]["mode"] == "amoled"
+    assert deck["iconScale"] == 0.34 and deck["theme"]["mode"] == "dark"
     assert deck["theme"]["custom"]["accent"]
 
 

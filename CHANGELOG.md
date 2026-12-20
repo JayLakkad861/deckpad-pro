@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.0
+- **Clean look:** one click in the PC window (Layout editor, Style) gives the whole deck dark buttons, white icons and a blue accent.
+  Names, actions, places and app icons stay, and Undo brings the old look back.
+- New decks and the starter decks have this look from the start. Decks you already have don't change by themselves.
+- A button that is switched on and has no colour of its own lights up in the accent colour.
+- The dark theme uses the same dark blue-grey as the rest of the app. New calculator icon.
+- PC window: rounder page tabs, "Page" to add one, and a short help text below the phone.
+
 ## 1.1.0
 - **New look for the phone app**, with a menu for Deck, Dashboard, Profiles and Settings. Dark, AMOLED black, light and Material You
   themes, five accent colours, four button styles and five kinds of background. Changes show at once.

@@ -1,6 +1,6 @@
 // Draws tiles the way the phone does (TileView.kt, VitalWidget.kt, DeckScreen.kt). Sizes are in the
 // phone's dp, multiplied by `px` (screen pixels per dp in the preview).
-import { backdropCss, behind, css, inkOn, parse, themeColors, tileLook, withAlpha } from './look.js';
+import { backdropCss, behind, css, inkFor, inkOn, parse, themeColors, tileLook, withAlpha } from './look.js';
 import { cssColor, format, level, scaleMax } from './model.js';
 import { play } from './motion.js';
 import { glyph, h, imageUrl, pack } from './ui.js';
@@ -90,8 +90,11 @@ export function drawFace(el, tile, { deck, theme, under }, width, height, px, li
   const custom = on && (tile.onLabel || tile.onIcon || tile.onBg);
   const t = custom ? { ...tile, label: tile.onLabel || tile.label, icon: tile.onIcon || tile.icon,
     bg: tile.onBg || tile.bg, bg2: tile.onBg ? '' : tile.bg2 } : tile;
-  const look = tileLook({ style: t.style || deck.tileStyle, bg: parse(t.bg) ?? theme.tile, bg2: parse(t.bg2),
-    text: parse(t.fg) ?? theme.text, under, accent: theme.accent, own: !!t.bg });
+  const style = t.style || deck.tileStyle;
+  // Switched on without a colour of its own: the whole button is in the accent.
+  const lit = on && !t.bg && style !== 'outlined';
+  const look = tileLook({ style, bg: lit ? theme.accent : parse(t.bg) ?? theme.tile, bg2: lit ? null : parse(t.bg2),
+    text: lit ? inkFor(theme.accent) : parse(t.fg) ?? theme.text, under, accent: theme.accent, own: lit || !!t.bg });
   const fg = css(look.text);
   const side = Math.min(width, height);
   const labelSize = Math.max(side * deck.labelScale, 8 * px);
@@ -101,7 +104,7 @@ export function drawFace(el, tile, { deck, theme, under }, width, height, px, li
     boxShadow: on && deck.glow ? `0 0 ${12 * px}px ${2 * px}px ${css(withAlpha(theme.accent, 0.35))}` : 'none',
   });
   const line = (w, top, bottom = top) => h('span.edge', { style: { padding: `${w * px}px`, background: `linear-gradient(${top}, ${bottom})` } });
-  const border = on && !custom ? line(3, css(theme.accent))
+  const border = on && !lit && (!custom || !t.bg) ? line(3, css(theme.accent))
     : t.borderWidth > 0 ? line(t.borderWidth, cssColor(t.border) ?? css(theme.accent))
       : look.edge && line(look.edge[2], css(look.edge[0]), css(look.edge[1]));
   const pos = t.labelPos ?? 'bottom';

@@ -5,9 +5,6 @@ deck can be added more than once.
 """
 from __future__ import annotations
 
-SLATE, TEAL, BLUE, VIOLET, RED, GREEN, AMBER = (
-    "#37474F", "#00695C", "#1557A0", "#5E35B1", "#B3261E", "#2E6B34", "#8A4B00")
-
 
 def _keys(*keys: str) -> dict:
     return {"type": "hotkey", "keys": list(keys)}
@@ -21,8 +18,8 @@ def _media(op: str) -> dict:
     return {"type": "media", "op": op}
 
 
-def _tile(label: str, icon: str, bg: str, action: dict, **more) -> dict:
-    return {"label": label, "icon": f"mi:{icon}", "bg": bg, "fg": "#FFFFFF", "action": action, **more}
+def _tile(label: str, icon: str, action: dict, **more) -> dict:
+    return {"label": label, "icon": f"mi:{icon}", "bg": "", "fg": "", "action": action, **more}
 
 
 def _live(label: str, kind: str, metric: str, warn=None, crit=None, **more) -> dict:
@@ -50,45 +47,45 @@ def _page(pid: str, name: str, rows: int, cols: int, *tiles, folder: bool = Fals
 
 
 def _play():
-    return _tile("Play/Pause", "play_arrow", SLATE, _media("play_pause"))
+    return _tile("Play/Pause", "play_arrow", _media("play_pause"))
 
 
 def _previous():
-    return _tile("Previous", "skip_previous", SLATE, _media("prev"))
+    return _tile("Previous", "skip_previous", _media("prev"))
 
 
 def _next():
-    return _tile("Next", "skip_next", SLATE, _media("next"))
+    return _tile("Next", "skip_next", _media("next"))
 
 
 def _quieter():
-    return _tile("Quieter", "volume_down", TEAL, {"type": "volume", "op": "down", "step": 5})
+    return _tile("Quieter", "volume_down", {"type": "volume", "op": "down", "step": 5})
 
 
 def _louder():
-    return _tile("Louder", "volume_up", TEAL, {"type": "volume", "op": "up", "step": 5})
+    return _tile("Louder", "volume_up", {"type": "volume", "op": "up", "step": 5})
 
 
 def _sound():
-    return _tile("Sound on", "volume_up", TEAL, {"type": "toggle", "sense": "mute"},
-                 onLabel="Muted", onIcon="mi:volume_off", onBg=RED)
+    return _tile("Sound on", "volume_up", {"type": "toggle", "sense": "mute"},
+                 onLabel="Muted", onIcon="mi:volume_off")
 
 
 def _mic():
-    return _tile("Mic on", "mic", GREEN, {"type": "toggle", "sense": "mic_mute"},
-                 onLabel="Mic off", onIcon="mi:mic_off", onBg=RED)
+    return _tile("Mic on", "mic", {"type": "toggle", "sense": "mic_mute"},
+                 onLabel="Mic off", onIcon="mi:mic_off")
 
 
 def _lock():
-    return _tile("Lock PC", "lock", SLATE, {"type": "system", "op": "lock"})
+    return _tile("Lock PC", "lock", {"type": "system", "op": "lock"})
 
 
 def _screenshot():
-    return _tile("Screenshot", "screenshot", VIOLET, _keys("win", "shift", "s"))
+    return _tile("Screenshot", "screenshot", _keys("win", "shift", "s"))
 
 
 def _task_manager():
-    return _tile("Task Manager", "speed", AMBER, _keys("ctrl", "shift", "esc"))
+    return _tile("Task Manager", "speed", _keys("ctrl", "shift", "esc"))
 
 
 def templates() -> list[dict]:
@@ -97,12 +94,12 @@ def templates() -> list[dict]:
         {"id": "gaming", "name": "Gaming", "icon": "games", "about": "Sound, mic, clips and how hard the PC works", "pages": [
             _page("main", "Main", 3, 5,
                   _mic(), _sound(), _quieter(), _louder(),
-                  _tile("Game Bar", "games", VIOLET, _keys("win", "g")),
-                  _tile("Save last 30 s", "movie", RED, _keys("win", "alt", "g")),
-                  _tile("Record", "videocam", RED, _keys("win", "alt", "r")),
-                  _tile("Screenshot", "photo_camera", VIOLET, _keys("win", "alt", "printscreen")),
-                  _tile("Steam", "apps", BLUE, _web("steam://open/games")),
-                  _tile("Full screen", "fullscreen", SLATE, _keys("alt", "enter")),
+                  _tile("Game Bar", "games", _keys("win", "g")),
+                  _tile("Save last 30 s", "movie", _keys("win", "alt", "g")),
+                  _tile("Record", "videocam", _keys("win", "alt", "r")),
+                  _tile("Screenshot", "photo_camera", _keys("win", "alt", "printscreen")),
+                  _tile("Steam", "apps", _web("steam://open/games")),
+                  _tile("Full screen", "fullscreen", _keys("alt", "enter")),
                   _live("CPU", "gauge", "cpu.usage", 70, 90), _live("GPU", "gauge", "gpu.usage", 85, 98),
                   _live("GPU temp", "gauge", "gpu.temp", 75, 85), _live("RAM", "gauge", "ram.usage", 75, 90),
                   _task_manager()),
@@ -110,39 +107,39 @@ def templates() -> list[dict]:
         {"id": "streaming", "name": "Streaming", "icon": "live_tv", "about": "Scenes, mic and music while you are live",
          "note": "Set the same shortcuts in your streaming program once: Ctrl+Shift+F1 to F3, F11 and F12.", "pages": [
             _page("main", "Live", 3, 5,
-                  _tile("Scene 1", "live_tv", BLUE, _keys("ctrl", "shift", "f1")),
-                  _tile("Scene 2", "videocam", BLUE, _keys("ctrl", "shift", "f2")),
-                  _tile("Scene 3", "computer", BLUE, _keys("ctrl", "shift", "f3")),
-                  _tile("Go live", "cast", RED, _keys("ctrl", "shift", "f11"), confirm=True),
-                  _tile("Record", "movie", RED, _keys("ctrl", "shift", "f12")),
+                  _tile("Scene 1", "live_tv", _keys("ctrl", "shift", "f1")),
+                  _tile("Scene 2", "videocam", _keys("ctrl", "shift", "f2")),
+                  _tile("Scene 3", "computer", _keys("ctrl", "shift", "f3")),
+                  _tile("Go live", "cast", _keys("ctrl", "shift", "f11"), confirm=True),
+                  _tile("Record", "movie", _keys("ctrl", "shift", "f12")),
                   _mic(), _sound(), _quieter(), _louder(), _play(),
-                  _tile("Twitch", "chat", VIOLET, _web("https://dashboard.twitch.tv")),
-                  _tile("YouTube Studio", "public", RED, _web("https://studio.youtube.com")),
+                  _tile("Twitch", "chat", _web("https://dashboard.twitch.tv")),
+                  _tile("YouTube Studio", "public", _web("https://studio.youtube.com")),
                   _live("CPU", "gauge", "cpu.usage", 70, 90), _live("Upload", "graph", "net.up", colSpan=2)),
         ]},
         {"id": "productivity", "name": "Productivity", "icon": "calendar", "about": "Mail, meetings, windows and everyday keys", "pages": [
             _page("main", "Main", 3, 5,
-                  _tile("Mail", "email", BLUE, _web("https://mail.google.com")),
-                  _tile("Calendar", "calendar", BLUE, _web("https://calendar.google.com")),
-                  _tile("Documents", "folder", AMBER, {"type": "open_path", "path": "%USERPROFILE%\\Documents"}),
-                  _tile("Downloads", "download", AMBER, {"type": "open_path", "path": "%USERPROFILE%\\Downloads"}),
-                  _tile("Calculator", "apps", SLATE, {"type": "launch", "path": "calc.exe"}),
-                  _tile("Copy", "copy", SLATE, _keys("ctrl", "c")), _tile("Paste", "paste", SLATE, _keys("ctrl", "v")),
-                  _tile("Undo", "undo", SLATE, _keys("ctrl", "z")), _screenshot(),
-                  _tile("Show desktop", "desktop", VIOLET, _keys("win", "d")),
+                  _tile("Mail", "email", _web("https://mail.google.com")),
+                  _tile("Calendar", "calendar", _web("https://calendar.google.com")),
+                  _tile("Documents", "folder", {"type": "open_path", "path": "%USERPROFILE%\\Documents"}),
+                  _tile("Downloads", "download", {"type": "open_path", "path": "%USERPROFILE%\\Downloads"}),
+                  _tile("Calculator", "calculate", {"type": "launch", "path": "calc.exe"}),
+                  _tile("Copy", "copy", _keys("ctrl", "c")), _tile("Paste", "paste", _keys("ctrl", "v")),
+                  _tile("Undo", "undo", _keys("ctrl", "z")), _screenshot(),
+                  _tile("Show desktop", "desktop", _keys("win", "d")),
                   _mic(), _sound(), _quieter(), _louder(), _lock()),
         ]},
         {"id": "developer", "name": "Developer", "icon": "code", "about": "Terminal, build and debug keys, Git hosting", "pages": [
             _page("main", "Main", 3, 5,
-                  _tile("VS Code", "code", BLUE, _web("vscode:")),
-                  _tile("Terminal", "terminal", SLATE, {"type": "launch", "path": "powershell.exe"}),
-                  _tile("GitHub", "public", SLATE, _web("https://github.com")),
-                  _tile("Local site", "link", TEAL, _web("http://localhost:3000")),
-                  _tile("Browser tools", "bug", AMBER, _keys("f12")),
-                  _tile("Run", "play_arrow", GREEN, _keys("f5")), _tile("Stop", "stop", RED, _keys("shift", "f5")),
-                  _tile("Build", "build", AMBER, _keys("ctrl", "shift", "b")),
-                  _tile("Save", "save", BLUE, _keys("ctrl", "s")),
-                  _tile("Find in files", "search", VIOLET, _keys("ctrl", "shift", "f")),
+                  _tile("VS Code", "code", _web("vscode:")),
+                  _tile("Terminal", "terminal", {"type": "launch", "path": "powershell.exe"}),
+                  _tile("GitHub", "public", _web("https://github.com")),
+                  _tile("Local site", "link", _web("http://localhost:3000")),
+                  _tile("Browser tools", "bug", _keys("f12")),
+                  _tile("Run", "play_arrow", _keys("f5")), _tile("Stop", "stop", _keys("shift", "f5")),
+                  _tile("Build", "build", _keys("ctrl", "shift", "b")),
+                  _tile("Save", "save", _keys("ctrl", "s")),
+                  _tile("Find in files", "search", _keys("ctrl", "shift", "f")),
                   _live("CPU", "gauge", "cpu.usage", 70, 90), _live("RAM", "gauge", "ram.usage", 75, 90),
                   _play(), _screenshot(), _task_manager()),
         ]},

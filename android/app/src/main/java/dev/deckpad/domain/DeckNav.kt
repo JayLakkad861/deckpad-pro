@@ -1,6 +1,7 @@
 package dev.deckpad.domain
 
 import dev.deckpad.data.model.DeckConfig
+import dev.deckpad.data.model.DeckSettings
 import dev.deckpad.data.model.Page
 import dev.deckpad.data.model.Profile
 import dev.deckpad.data.model.Tile
@@ -52,6 +53,9 @@ object DeckNav {
     fun isToggle(tile: Tile) = tile.actionType == "toggle"
 
     fun hasOnLook(tile: Tile) = tile.onLabel.isNotEmpty() || tile.onIcon.isNotEmpty() || tile.onBg.isNotEmpty()
+
+    /** Whether a tile that is on is filled with the accent: when [face] has no colour and its style has a fill. */
+    fun lightsUp(face: Tile, deck: DeckSettings) = face.bg.isBlank() && face.style.ifEmpty { deck.tileStyle } != "outlined"
 
     /** How a toggle tile looks while on. */
     fun onFace(tile: Tile): Tile = tile.copy(

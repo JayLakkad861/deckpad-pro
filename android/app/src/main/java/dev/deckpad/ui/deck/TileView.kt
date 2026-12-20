@@ -76,6 +76,7 @@ import dev.deckpad.ui.icons.MaterialIconSet
 import dev.deckpad.ui.theme.Deck
 import dev.deckpad.ui.theme.LocalDeckColors
 import dev.deckpad.ui.theme.Motion
+import dev.deckpad.ui.theme.contentColorFor
 import dev.deckpad.ui.theme.parseHexColor
 import kotlinx.coroutines.launch
 
@@ -89,18 +90,22 @@ fun TileFace(
     modifier: Modifier = Modifier,
     pressed: Boolean = false,
     outline: Color? = null,
+    /** Switched on: without a colour of its own, the whole tile is in the accent. */
+    on: Boolean = false,
     /** Shows a wave for the presses it reports. */
     touches: MutableInteractionSource? = null,
 ) {
     val theme = LocalDeckColors.current
     val shape = RoundedCornerShape((if (tile.radius >= 0) tile.radius else deck.tileRadius).dp)
-    val bg = parseHexColor(tile.bg, theme.tile)
+    val style = tile.style.ifEmpty { deck.tileStyle }
+    val lit = on && DeckNav.lightsUp(tile, deck)
+    val bg = if (lit) theme.accent else parseHexColor(tile.bg, theme.tile)
     val look = TileLooks.of(
-        style = tile.style.ifEmpty { deck.tileStyle },
+        style = style,
         bg = if (pressed && tile.pressedBg.isNotBlank()) parseHexColor(tile.pressedBg, bg) else bg,
-        bg2 = if (tile.bg2.isBlank() || (pressed && tile.pressedBg.isNotBlank())) null else parseHexColor(tile.bg2, bg),
-        text = parseHexColor(tile.fg, theme.text), behind = backdropColor(deck.backdrop), accent = theme.accent,
-        own = tile.bg.isNotBlank(), pressed = pressed && tile.pressedBg.isBlank(),
+        bg2 = if (lit || tile.bg2.isBlank() || (pressed && tile.pressedBg.isNotBlank())) null else parseHexColor(tile.bg2, bg),
+        text = if (lit) contentColorFor(theme.accent) else parseHexColor(tile.fg, theme.text), behind = backdropColor(deck.backdrop), accent = theme.accent,
+        own = lit || tile.bg.isNotBlank(), pressed = pressed && tile.pressedBg.isBlank(),
     )
     val fg = look.text
     val border = when {
@@ -283,18 +288,19 @@ fun TileView(tile: Tile, deck: DeckSettings, connected: Boolean, haptics: Boolea
         }
     }
 
-    val customOn = on && DeckNav.hasOnLook(tile)
+    val face = if (on) DeckNav.onFace(tile) else tile
     val accent = LocalDeckColors.current.accent
     val radius = (if (tile.radius >= 0) tile.radius else deck.tileRadius).toFloat()
     TileFace(
-        tile = if (customOn) DeckNav.onFace(tile) else tile,
+        tile = face,
         deck = deck,
         pressed = pressed,
         outline = when {
             error -> Deck.colors.error
-            on && !customOn -> accent
+            on && !DeckNav.lightsUp(face, deck) && (face.bg.isBlank() || !DeckNav.hasOnLook(tile)) -> accent
             else -> null
         },
+        on = on,
         touches = if (deck.ripple) touches else null,
         modifier = Modifier
             .graphicsLayer {

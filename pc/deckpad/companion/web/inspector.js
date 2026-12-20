@@ -1,6 +1,7 @@
 // The panel next to the preview: the selected button, or the page, the profile and the style of the deck.
 import { actionForm, actionLabel, keysField } from './actions.js';
-import { S, edit, editTile, live, nameOf, openPage, openProfile, page, paste, pollVitals, profile, removeTile, select, setTiles, tile } from './deck.js';
+import { cleanLook } from './clean.js';
+import { S, edit, editTile, live, nameOf, offerUndo, openPage, openProfile, page, paste, pollVitals, profile, removeTile, select, setTiles, tile } from './deck.js';
 import { drawFace, drawIcon, faceContext } from './face.js';
 import { ACCENTS, STYLES, css, hardToRead, hex, luminance, themeColors } from './look.js';
 import { MAX_GRID, actionTypes, copyProfile, cssColor, gridFits, resize, thresholds } from './model.js';
@@ -103,7 +104,7 @@ function lookTab(t) {
       colorRow('While pressed', t.pressedBg, colors.tile, set('pressedBg'))),
     t.action?.type === 'toggle' && [
       h('h3', {}, 'While it is on'),
-      h('p.hint', {}, 'Leave these empty to only outline the button.'),
+      h('p.hint', {}, 'Without a colour of its own, the button lights up in the accent colour.'),
       textRow('Label', t.onLabel, set('onLabel'), { k: 'onLabel' }), iconRow('Icon', 'onIcon'), colorRow('Background while on', t.onBg, colors.accent, set('onBg'))],
   ];
 }
@@ -146,7 +147,7 @@ function actionTab(t) {
       keysField({ label: 'Keyboard shortcut on this PC', key: 'pcHotkey', hint: 'Optional. Runs this button from any program, such as ctrl+alt+f1.' },
         t.pcHotkey, (keys) => editTile('pcHotkey', (x) => { if (keys.length) x.pcHotkey = keys; else delete x.pcHotkey; }), true),
       S.app?.hotkeyErrors?.[t.id] && h('p.error', { role: 'alert' }, `This shortcut doesn’t work: ${S.app.hotkeyErrors[t.id]}.`)],
-    a && !['folder', 'back', 'profile'].includes(a.type) && button('Test on this PC', guarded(() => test(t, tile()[key])), 'wide'),
+    a && !['folder', 'back', 'profile'].includes(a.type) && h('div.test', {}, button([glyph('play_arrow', 18), 'Test on this PC'], guarded(() => test(t, tile()[key])), 'wide')),
   ];
 }
 
@@ -289,6 +290,9 @@ function styleTab() {
   const light = luminance(themeColors(d.theme).background) > 0.5;
   const own = (key, label) => colorRow(label, d.theme.custom[key], colors[key], (v) => edit(`theme:${key}`, (c) => { c.deck.theme.custom[key] = v; }), { required: true });
   return [
+    h('div.clean', {}, h('b', {}, 'Clean look'),
+      h('p.hint', {}, 'Dark buttons with white icons, and the accent colour on what is switched on. For every profile. Names, actions and app icons stay.'),
+      button('Use the clean look', useCleanLook, 'primary', { 'data-k': 'clean' })),
     h('p.hint', {}, 'For the whole deck, on every page. This window takes the same colours.'),
     h('h3', {}, 'Theme'),
     chips([['dark', 'Dark'], ['amoled', 'Black'], ['light', 'Light'], ['dynamic', 'Wallpaper'], ['custom', 'My own']], d.theme.mode,
@@ -327,6 +331,13 @@ function styleTab() {
     switchRow('React on touch, not on release', d.fireOnDown, set('fireOnDown'), { hint: 'Faster, but swiping can press a button by accident.' }),
     switchRow('Keep the phone’s screen on', d.keepScreenOn, set('keepScreenOn')),
   ];
+}
+
+function useCleanLook() {
+  const before = S.doc.past.length;
+  edit(null, cleanLook, true);
+  if (S.doc.past.length === before) toast('Your deck already has the clean look.');
+  else offerUndo('Your deck has the clean look now.');
 }
 
 const choosePicture = guarded(async () => {

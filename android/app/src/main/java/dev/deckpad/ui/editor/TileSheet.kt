@@ -246,9 +246,10 @@ private fun LookTab(vm: EditorViewModel, tile: Tile, deck: DeckSettings, onIcon:
     if (DeckNav.isToggle(tile)) {
         SectionTitle("While switched on")
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.md)) {
-            val own = DeckNav.hasOnLook(tile)
-            Box(Modifier.size(72.dp)) { TileFace(if (own) DeckNav.onFace(tile) else tile, deck, outline = if (own) null else theme.accent) }
-            Column(Modifier.weight(1f)) { Small("Leave these empty to outline the tile in the accent colour.") }
+            val face = DeckNav.onFace(tile)
+            val line = !DeckNav.lightsUp(face, deck) && (face.bg.isBlank() || !DeckNav.hasOnLook(tile))
+            Box(Modifier.size(72.dp)) { TileFace(face, deck, outline = if (line) theme.accent else null, on = true) }
+            Column(Modifier.weight(1f)) { Small("Without a colour of its own, the tile lights up in the accent colour.") }
         }
         OutlinedTextField(tile.onLabel, { v -> set("onLabel") { it.copy(onLabel = v.take(40)) } }, Modifier.fillMaxWidth(), singleLine = true,
             label = { Text("Name when on") })

@@ -22,6 +22,7 @@ import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Brightness6
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Calculate
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Campaign
@@ -163,7 +164,7 @@ object MaterialIconSet {
         "visibility_off" to Icons.Filled.VisibilityOff, "star" to Icons.Filled.Star, "favorite" to Icons.Filled.Favorite,
         "bolt" to Icons.Filled.Bolt, "timer" to Icons.Filled.Timer, "alarm" to Icons.Filled.Alarm,
         "calendar" to Icons.Filled.CalendarMonth, "schedule" to Icons.Filled.Schedule,
-        "lightbulb" to Icons.Filled.Lightbulb, "coffee" to Icons.Filled.Coffee, "pets" to Icons.Filled.Pets,
+        "calculate" to Icons.Filled.Calculate, "lightbulb" to Icons.Filled.Lightbulb, "coffee" to Icons.Filled.Coffee, "pets" to Icons.Filled.Pets,
     )
 
     val emoji: List<String> = listOf(

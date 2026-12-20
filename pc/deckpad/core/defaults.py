@@ -4,7 +4,7 @@ from __future__ import annotations
 SCHEMA_VERSION = 1
 
 
-def _t(tid, row, col, label, icon, bg, action, hold=None, row_span=1, col_span=1):
+def _t(tid, row, col, label, icon, action, hold=None, row_span=1, col_span=1):
     tile = {
         "id": tid,
         "row": row,
@@ -12,9 +12,9 @@ def _t(tid, row, col, label, icon, bg, action, hold=None, row_span=1, col_span=1
         "rowSpan": row_span,
         "colSpan": col_span,
         "label": label,
-        "icon": icon,
-        "bg": bg,
-        "fg": "#FFFFFF",
+        "icon": f"mi:{icon}",
+        "bg": "",                # "" = the theme's colours
+        "fg": "",
         "action": action,
     }
     if hold:
@@ -64,8 +64,8 @@ CARD_TYPES = ("ring", "gauge", "line", "bar", "value")
 
 def default_theme() -> dict:
     return {
-        "mode": "amoled",
-        "accent": "",            # "" = the theme's own; blue, mint, violet, coral, amber, or "#RRGGBB"
+        "mode": "dark",
+        "accent": "blue",        # "" = the theme's own; blue, mint, violet, coral, amber, or "#RRGGBB"
         # Used when mode == "custom". Edit with the theme editor on the phone.
         "custom": {"background": "#0B1020", "tile": "#1C2541", "text": "#FFFFFF", "accent": "#5BC0BE"},
     }
@@ -79,10 +79,10 @@ def default_deck() -> dict:
         "keepScreenOn": True,
         "fireOnDown": False,     # trigger on touch-down instead of on release
         "tileRadius": 16,        # dp
-        "tileSpacing": 8,        # dp between tiles
+        "tileSpacing": 10,       # dp between tiles
         "pagePadding": 8,        # dp around the grid
-        "iconScale": 0.40,       # icon size as a fraction of the tile's short side
-        "labelScale": 0.13,      # label size as a fraction of the tile's short side
+        "iconScale": 0.34,       # icon size as a fraction of the tile's short side
+        "labelScale": 0.14,      # label size as a fraction of the tile's short side
         "tileAspect": 0.0,       # 0 = tiles stretch to fill; e.g. 1.0 = square tiles
         "showLabels": True,
         "tileStyle": "flat",     # flat | glass | neumorphic | outlined
@@ -96,57 +96,49 @@ def default_deck() -> dict:
 
 
 def default_config() -> dict:
-    media = "#37474F"
-    vol = "#00695C"
-    web = "#1565C0"
-    app = "#6A1B9A"
-    sysc = "#BF360C"
     main_tiles = [
-        _t("prev", 0, 0, "Prev", "⏮", media, {"type": "media", "op": "prev"}),
-        _t("play", 0, 1, "Play/Pause", "⏯", media, {"type": "media", "op": "play_pause"},
+        _t("prev", 0, 0, "Prev", "skip_previous", {"type": "media", "op": "prev"}),
+        _t("play", 0, 1, "Play/Pause", "play_arrow", {"type": "media", "op": "play_pause"},
            hold={"type": "media", "op": "stop"}),
-        _t("next", 0, 2, "Next", "⏭", media, {"type": "media", "op": "next"}),
-        _t("vol_down", 0, 3, "Vol -", "🔉", vol, {"type": "volume", "op": "down", "step": 5}),
-        _t("vol_up", 0, 4, "Vol +", "🔊", vol, {"type": "volume", "op": "up", "step": 5},
+        _t("next", 0, 2, "Next", "skip_next", {"type": "media", "op": "next"}),
+        _t("vol_down", 0, 3, "Vol -", "volume_down", {"type": "volume", "op": "down", "step": 5}),
+        _t("vol_up", 0, 4, "Vol +", "volume_up", {"type": "volume", "op": "up", "step": 5},
            hold={"type": "volume", "op": "set", "value": 100}),
         # Toggles that follow the PC's real mute state (also when muted with the keyboard).
-        {**_t("mute", 1, 0, "Sound", "🔊", vol, {"type": "toggle", "sense": "mute"}),
-         "onLabel": "Muted", "onIcon": "🔇", "onBg": "#B71C1C"},
-        {**_t("mic", 1, 1, "Mic", "🎙", vol, {"type": "toggle", "sense": "mic_mute"}),
-         "onLabel": "Mic off", "onIcon": "🚫", "onBg": "#B71C1C"},
-        _t("google", 1, 2, "Google", "🌐", web, {"type": "open_url", "url": "https://www.google.com"}),
-        _t("youtube", 1, 3, "YouTube", "📺", web, {"type": "open_url", "url": "https://www.youtube.com"}),
-        _t("notepad", 1, 4, "Notepad", "📝", app, {"type": "launch", "path": "notepad.exe"}),
-        _t("calc", 2, 0, "Calculator", "🧮", app, {"type": "launch", "path": "calc.exe"}),
-        _t("downloads", 2, 1, "Downloads", "📁", app,
-           {"type": "open_path", "path": "%USERPROFILE%\\Downloads"}),
-        _t("taskmgr", 2, 2, "Task Mgr", "📊", sysc, {"type": "hotkey", "keys": ["ctrl", "shift", "esc"]}),
-        _t("desktop", 2, 3, "Desktop", "🖥", sysc, {"type": "hotkey", "keys": ["win", "d"]}),
-        _t("snip", 2, 4, "Snip", "✂️", sysc, {"type": "hotkey", "keys": ["win", "shift", "s"]}),
+        {**_t("mute", 1, 0, "Sound", "volume_up", {"type": "toggle", "sense": "mute"}),
+         "onLabel": "Muted", "onIcon": "mi:volume_off"},
+        {**_t("mic", 1, 1, "Mic", "mic", {"type": "toggle", "sense": "mic_mute"}),
+         "onLabel": "Mic off", "onIcon": "mi:mic_off"},
+        _t("google", 1, 2, "Google", "language", {"type": "open_url", "url": "https://www.google.com"}),
+        _t("youtube", 1, 3, "YouTube", "live_tv", {"type": "open_url", "url": "https://www.youtube.com"}),
+        _t("notepad", 1, 4, "Notepad", "edit", {"type": "launch", "path": "notepad.exe"}),
+        _t("calc", 2, 0, "Calculator", "calculate", {"type": "launch", "path": "calc.exe"}),
+        _t("downloads", 2, 1, "Downloads", "folder", {"type": "open_path", "path": "%USERPROFILE%\\Downloads"}),
+        _t("taskmgr", 2, 2, "Task Mgr", "equalizer", {"type": "hotkey", "keys": ["ctrl", "shift", "esc"]}),
+        _t("desktop", 2, 3, "Desktop", "desktop", {"type": "hotkey", "keys": ["win", "d"]}),
+        _t("snip", 2, 4, "Snip", "cut", {"type": "hotkey", "keys": ["win", "shift", "s"]}),
     ]
     web_tiles = [
-        _t("github", 0, 0, "GitHub", "🐙", "#24292E", {"type": "open_url", "url": "https://github.com"},
+        _t("github", 0, 0, "GitHub", "code", {"type": "open_url", "url": "https://github.com"},
            col_span=2),
-        _t("gmail", 0, 2, "Gmail", "✉️", "#C62828", {"type": "open_url", "url": "https://mail.google.com"}),
-        _t("settings", 1, 0, "Sound settings", "⚙️", "#455A64",
-           {"type": "open_url", "url": "ms-settings:sound"}),
-        _t("explorer", 1, 1, "This PC", "💻", "#455A64", {"type": "launch", "path": "explorer.exe"},
+        _t("gmail", 0, 2, "Gmail", "email", {"type": "open_url", "url": "https://mail.google.com"}),
+        _t("settings", 1, 0, "Sound settings", "settings", {"type": "open_url", "url": "ms-settings:sound"}),
+        _t("explorer", 1, 1, "This PC", "laptop", {"type": "launch", "path": "explorer.exe"},
            row_span=1, col_span=2),
-        _t("power", 0, 3, "Power", "⏻", "#37474F", {"type": "folder", "page": "power"}),
-        _t("spotify", 1, 3, "Spotify", "🎧", "#1B5E20",
-           {"type": "window", "op": "focus", "app": "spotify.exe", "launch": "spotify"},
+        _t("power", 0, 3, "Power", "power", {"type": "folder", "page": "power"}),
+        _t("spotify", 1, 3, "Spotify", "headphones", {"type": "window", "op": "focus", "app": "spotify.exe", "launch": "spotify"},
            hold={"type": "window", "op": "minimize", "app": "spotify.exe"}),
     ]
     # A folder page: hidden from swiping, opened by the Power tile.
     power_tiles = [
-        _t("lock", 0, 0, "Lock", "🔒", "#37474F", {"type": "system", "op": "lock"}),
-        _t("screen_off", 0, 1, "Screen off", "🌙", "#37474F", {"type": "system", "op": "display_off"}),
-        {**_t("sleep", 0, 2, "Sleep", "💤", "#37474F", {"type": "system", "op": "sleep"}), "confirm": True},
-        {**_t("restart", 1, 0, "Restart", "🔄", "#E65100", {"type": "system", "op": "restart", "delay": 10}),
+        _t("lock", 0, 0, "Lock", "lock", {"type": "system", "op": "lock"}),
+        _t("screen_off", 0, 1, "Screen off", "dark_mode", {"type": "system", "op": "display_off"}),
+        {**_t("sleep", 0, 2, "Sleep", "bedtime", {"type": "system", "op": "sleep"}), "confirm": True},
+        {**_t("restart", 1, 0, "Restart", "restart", {"type": "system", "op": "restart", "delay": 10}),
          "confirm": True},
-        {**_t("shutdown", 1, 1, "Shut down", "⏻", "#B71C1C", {"type": "system", "op": "shutdown", "delay": 10}),
+        {**_t("shutdown", 1, 1, "Shut down", "power", {"type": "system", "op": "shutdown", "delay": 10}),
          "confirm": True, "holdAction": {"type": "system", "op": "cancel_shutdown"}},
-        _t("power_back", 1, 2, "Back", "↩", "#263238", {"type": "back"}),
+        _t("power_back", 1, 2, "Back", "undo", {"type": "back"}),
     ]
     return {
         "schema": SCHEMA_VERSION,

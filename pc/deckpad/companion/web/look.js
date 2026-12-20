@@ -31,7 +31,7 @@ const INK = [17, 17, 17, 1];
 // ---- themes of the deck -------------------------------------------------------------------
 const THEMES = {
   amoled: ['#000000', '#161616', '#FFFFFF', '#64B5F6'],
-  dark: ['#121212', '#2A2A2E', '#FFFFFF', '#90CAF9'],
+  dark: ['#0E1116', '#1F2630', '#F2F5F9', '#6CB6FF'],
   light: ['#EEF0F3', '#FFFFFF', '#1B1B1F', '#1565C0'],
 };
 /** id, name, colour on dark themes, colour on light ones. */
@@ -131,6 +131,9 @@ export function tileLook({ style, bg, bg2 = null, text, under, accent, own }) {
   }
   return { top: bg, bottom: bg2 ?? bg, text, edge: null };
 }
+
+/** Black or white, whichever reads better on c. */
+export const inkFor = (c) => (contrast(INK, c) >= contrast(WHITE, c) ? INK : WHITE);
 
 /** True when a label is hard to read on its button (below 3:1, the limit for large text). */
 export function hardToRead(tile, deck) {

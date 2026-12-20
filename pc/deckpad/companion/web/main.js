@@ -10,8 +10,8 @@ const main = document.getElementById('main');
 const nav = document.getElementById('nav');
 const PAGES = {
   devices: ['Devices', 'phone', devices],
-  layout: ['Layout editor', 'grid_view', deck],
-  library: ['Actions library', 'layers', deck],
+  layout: ['Layout editor', 'dashboard', deck],
+  library: ['Actions library', 'bolt', deck],
   profiles: ['Profiles', 'apps', profiles],
   plugins: ['Plugins', 'plugin', plugins],
   logs: ['Logs', 'terminal', logPage],

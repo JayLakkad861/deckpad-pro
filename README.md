@@ -54,7 +54,7 @@ and choose **Edit deck**. A PIN can lock editing there. The same menu has:
 
 - **Dashboard:** how hard the PC is working. **Edit** changes the order of the cards and the warning levels.
 - **Profiles:** different decks for different programs, also ready-made ones for gaming, streaming, productivity or development.
-- **Settings:** theme, accent colour, button style and background.
+- **Settings:** theme, accent colour, button style and background. **Clean look** (PC window, **Layout editor → Style**) gives a colourful deck plain dark buttons with white icons in one click.
 
 **Good to know**
 - **Wi-Fi:** switch on **Settings → Allow Wi-Fi**, then pair the phone again.
